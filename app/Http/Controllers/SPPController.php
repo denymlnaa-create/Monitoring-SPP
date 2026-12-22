@@ -1,0 +1,788 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Http\JsonResponse;
+use App\Exceptions\YearSheetNotFoundException;
+use App\Http\Requests\StoreSPPRequest;
+use App\Models\SppCatatan;
+use App\Models\SppRecord;
+use App\Services\ActivityLogger;
+use App\Services\GoogleSheetsService;
+use App\Services\SppSyncService;
+use App\Support\SppKey;
+use App\Support\SppRules;
+use App\Support\TanggalIndonesia;
+use Illuminate\Validation\Rule;
+use Carbon\CarbonImmutable;
+use Exception;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+class SPPController extends Controller
+{
+    protected GoogleSheetsService $sheetsService;
+    protected SppSyncService $syncService;
+
+    public function __construct(GoogleSheetsService $sheetsService, SppSyncService $syncService, protected ActivityLogger $logger)
+    {
+        $this->sheetsService = $sheetsService;
+        $this->syncService = $syncService;
+    }
+
+    /**
+     * Simpan / ubah / hapus (jika kosong) catatan satu berkas. Perubahan dicatat di riwayat.
+     */
+    protected function saveCatatan(string $year, string $noSpp, ?string $catatan): void
+    {
+        $catatan = trim((string) $catatan);
+        $existing = SppCatatan::findFor($year, $noSpp);
+        $old = $existing?->catatan ?? '';
+        if ($old === $catatan) {
+            return;
+        }
+
+        if ($catatan === '') {
+            $existing?->delete();
+        } else {
+            $user = auth()->user();
+            SppCatatan::updateOrCreate(
+                ['tahun' => $year, 'no_spp_key' => SppRecord::keyOf($noSpp)],
+                ['no_spp' => mb_substr(trim($noSpp), 0, 191), 'catatan' => $catatan, 'user_id' => $user?->id, 'user_name' => $user?->name]
+            );
+        }
+
+        $this->logger->log('spp_catatan', $catatan === ''
+            ? "Menghapus catatan berkas SPP '{$noSpp}'"
+            : "Mengubah catatan berkas SPP '{$noSpp}'", [
+                'tahun' => $year,
+                'subject_type' => 'spp',
+                'subject_key' => $noSpp,
+                'old' => $old !== '' ? ['catatan' => $old] : null,
+                'new' => $catatan !== '' ? ['catatan' => $catatan] : null,
+            ]);
+    }
+
+    /**
+     * Status Ditolak wajib disertai catatan alasannya.
+     */
+    protected function ditolakTanpaCatatan(Request $request, ?string $existingCatatan, ?string $currentKet = null): bool
+    {
+        // Status yang berlaku setelah disimpan: yang dikirim, atau yang sudah ada di sheet
+        $ket = $request->has('ket') ? (string) $request->input('ket') : (string) $currentKet;
+        if (strtoupper(trim($ket)) !== 'DITOLAK') {
+            return false;
+        }
+        $catatan = $request->has('catatan') ? (string) $request->input('catatan') : (string) $existingCatatan;
+
+        return trim($catatan) === '';
+    }
+
+    /**
+     * Pesan bila kunci berkas $key sudah dipakai berkas lain (selain berkas $ignoreKey).
+     * Kunci NO SPP: tidak boleh ada NO SPP sama. Kunci BA: nomor BA itu tidak boleh dipakai berkas lain.
+     */
+    protected function keyConflict(string $year, string $key, ?string $ignoreKey = null, ?array $rows = null): ?string
+    {
+        $ba = SppKey::baPart($key);
+        if ($ba === null && $rows === null) {
+            return $this->sheetsService->findRowIndexByNoSpp($year, $key) !== null
+                ? "NO SPP/SPM '{$key}' sudah terdaftar pada tahun {$year}. Gunakan nomor lain."
+                : null;
+        }
+
+        foreach ($rows ?? $this->sheetsService->getAllRows($year) as $row) {
+            if ($ignoreKey !== null && SppKey::matches($row, $ignoreKey)) {
+                continue;
+            }
+            if ($ba === null) {
+                if (SppRecord::keyOf(trim((string) ($row['no_spp'] ?? ''))) === SppRecord::keyOf($key)) {
+                    return "NO SPP/SPM '{$key}' sudah dipakai berkas lain pada tahun {$year}. Gunakan nomor lain.";
+                }
+            } elseif (SppKey::normalizeBa($row[$ba[0]] ?? '') === SppKey::normalizeBa($ba[1])) {
+                $label = SppKey::BA_FIELDS[$ba[0]];
+
+                return "No {$label} '{$ba[1]}' sudah dipakai berkas lain pada tahun {$year}. Periksa kembali nomornya.";
+            }
+        }
+
+        return null;
+    }
+
+    protected function keyConflictResponse(string $message, string $key): JsonResponse
+    {
+        $field = SppKey::baPart($key)[0] ?? 'no_spp';
+
+        return response()->json(['success' => false, 'message' => $message, 'errors' => [$field => [$message]]], 422);
+    }
+
+    protected function berkasHilangResponse(string $noSpp): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'message' => "Berkas '{$noSpp}' tidak ditemukan. Mungkin sudah dihapus atau NO SPP-nya diubah orang lain. Muat ulang halaman.",
+        ], 404);
+    }
+
+    protected function ditolakResponse(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'Status Ditolak wajib disertai catatan alasan penolakan.',
+            'errors' => ['catatan' => ['Isi alasan penolakan di kolom Catatan.']],
+        ], 422);
+    }
+
+    /**
+     * Baca ulang satu baris dari sheet setelah ditulis, agar yang dicatat & disalin persis seperti di sheet.
+     */
+    /** Nomor baris sheet semua berkas yang kuncinya sama dengan $key (lebih dari satu = dobel). */
+    protected function barisDenganKunci(array $rows, string $key): array
+    {
+        $target = SppRecord::keyOf($key);
+        $baris = [];
+        foreach ($rows as $row) {
+            if (SppRecord::keyOf(SppKey::of($row)) === $target) {
+                $baris[] = (int) ($row['_row_index'] ?? 0);
+            }
+        }
+
+        return $baris;
+    }
+
+    /**
+     * Berkas dobel tidak boleh diubah/dihapus dari web: yang kena selalu baris pertama,
+     * sehingga bisa salah baris. Staf perlu merapikan dulu di spreadsheet.
+     */
+    protected function dobelResponse(string $key, array $baris): JsonResponse
+    {
+        $daftar = implode(', ', array_slice($baris, 0, -1)) . ' dan ' . end($baris);
+        $msg = "Berkas '{$key}' tercatat dobel di spreadsheet (baris {$daftar}). "
+            . 'Supaya tidak salah mengubah baris, berkas ini belum bisa diubah atau dihapus dari web. '
+            . 'Rapikan dulu di spreadsheet: hapus baris yang dobel atau perbaiki nomornya.';
+
+        return response()->json(['success' => false, 'dobel' => true, 'message' => $msg], 409);
+    }
+
+    protected function rereadRow(string $year, string $noSpp): ?array
+    {
+        try {
+            return $this->syncService->findRow($this->sheetsService->getAllRows($year), $noSpp);
+        } catch (Throwable $e) {
+            Log::warning("Gagal membaca ulang SPP '{$noSpp}' setelah disimpan: " . $e->getMessage());
+            return null;
+        }
+    }
+
+    protected function parseCurrency(mixed $value): float
+    {
+        if (is_numeric($value)) {
+            return (float) $value;
+        }
+
+        if (empty($value) || !is_string($value)) {
+            return 0.0;
+        }
+
+        // Contoh: "Rp1.666.666.666,00" atau "1.666.666.666,00"
+        $val = trim($value);
+        $val = str_ireplace(['rp', 'rp.', ' '], '', $val);
+
+        // Jika ada koma desimal di akhir seperti ",00"
+        if (str_contains($val, ',')) {
+            $parts = explode(',', $val);
+            $integerPart = preg_replace('/[^0-9]/', '', $parts[0] ?? '0');
+            $decimalPart = preg_replace('/[^0-9]/', '', $parts[1] ?? '0');
+            return (float) ($integerPart . '.' . substr($decimalPart, 0, 2));
+        }
+
+        // Hanya digit
+        return (float) preg_replace('/[^0-9]/', '', $val);
+    }
+
+    /**
+     * Format float back to readable Rupiah string
+     */
+    protected function formatRupiah(float $value): string
+    {
+        return 'Rp ' . number_format($value, 0, ',', '.');
+    }
+
+    /**
+     * Tentukan satu posisi tahap aktif saat ini pada Pipeline 7 tahap menuju SP2D.
+     * Mencegah satu berkas SPP terhitung ganda di tahap sebelumnya setelah naik tahap
+     * atau setelah berstatus SP2D / Ditolak.
+     */
+    protected function resolvePipelineStage(array $row, bool $isSP2D, bool $isDitolak): ?string
+    {
+        if ($isSP2D) {
+            return 'sp2d';
+        }
+
+        if ($isDitolak) {
+            return null;
+        }
+
+        foreach (self::STAGE_FIELDS as $pipelineKey => $fieldKey) {
+            if (trim((string) ($row[$fieldKey] ?? '')) !== '') {
+                return $pipelineKey;
+            }
+        }
+
+        return null;
+    }
+
+    /** Kolom tanggal tiap tahap, urut dari tahap tertinggi. */
+    protected const STAGE_FIELDS = [
+        'tahap_7' => 'ke_spm',
+        'tahap_6' => 'otp_ppk',
+        'tahap_5' => 'berkas_kembali',
+        'tahap_4' => 'ktu_ttd_ppk',
+        'tahap_3' => 'buat_spp',
+        'tahap_2' => 'cek_kelengkapan',
+        'tahap_1' => 'tgl_masuk_berkas',
+    ];
+
+    /**
+     * Berapa hari berkas sudah berada di tahap aktifnya (dihitung dari tanggal tahap tersebut).
+     * Null bila berkas sudah SP2D/ditolak, belum masuk tahap mana pun, atau tanggalnya tidak terbaca.
+     */
+    protected function daysInStage(array $row, ?string $activeStage): ?int
+    {
+        if ($activeStage === null || !isset(self::STAGE_FIELDS[$activeStage])) {
+            return null;
+        }
+
+        $tanggal = TanggalIndonesia::parse((string) ($row[self::STAGE_FIELDS[$activeStage]] ?? ''));
+        if ($tanggal === null) {
+            return null;
+        }
+
+        $today = CarbonImmutable::now('Asia/Jakarta')->startOfDay();
+
+        return max(0, (int) $tanggal->diffInDays($today, false));
+    }
+
+    protected function resolveSp2dAmount(array $row, bool $isSP2D): float
+    {
+        if (!$isSP2D) {
+            return 0.0;
+        }
+
+        $nilaiSp2d = $this->parseCurrency($row['nilai_sp2d'] ?? 0);
+        if ($nilaiSp2d > 0) {
+            return $nilaiSp2d;
+        }
+
+        return $this->parseCurrency($row['nilai_tagihan'] ?? 0);
+    }
+
+    /**
+     * GET /api/spp
+     * Mengambil daftar berkas SPP dan menghitung ringkasan metrik KPI
+     */
+    public function listSPP(Request $request): JsonResponse
+    {
+        $year = (string) $request->query('year', '2026');
+
+        try {
+            // Data tetap dibaca dari Google Sheets; salinan di database ikut disinkronkan
+            $rows = $this->syncService->fetchAndSync($year);
+
+            $total = count($rows);
+            $goalCount = 0;
+            $inProcessCount = 0;
+            $ditolakCount = 0;
+            $totalNilaiKontrak = 0.0;
+            $totalNilaiTagihan = 0.0;
+            $totalSisaKontrak = 0.0;
+            $totalNilaiSp2d = 0.0;
+            $ptGroups = [];
+            $tertahanCount = 0;
+            $batasTertahan = max(1, (int) config('spp.batas_tertahan_hari', 3));
+
+            // Pipeline stages counts
+            $pipelineCounts = [
+                'tahap_1' => 0, // TGL MASUK BERKAS
+                'tahap_2' => 0, // CEK KELENGKAPAN
+                'tahap_3' => 0, // BUAT SPP
+                'tahap_4' => 0, // KTU-TTD PPK
+                'tahap_5' => 0, // BERKAS KEMBALI
+                'tahap_6' => 0, // OTP PPK
+                'tahap_7' => 0, // KE SPM
+                'sp2d'    => 0, // KET SP2D
+            ];
+
+            $catatanMap = SppCatatan::where('tahun', $year)->get()->keyBy('no_spp_key');
+
+            foreach ($rows as $rowIdx => $row) {
+                $rows[$rowIdx]['_key'] = SppKey::of($row);
+                $catatan = $catatanMap->get(SppRecord::keyOf($rows[$rowIdx]['_key']));
+                $rows[$rowIdx]['_catatan'] = $catatan?->catatan;
+                $rows[$rowIdx]['_catatan_oleh'] = $catatan?->user_name;
+                $rows[$rowIdx]['_catatan_waktu'] = $catatan?->updated_at?->timezone('Asia/Jakarta')->translatedFormat('d M Y, H:i');
+
+                $ketUpper = strtoupper(trim((string) ($row['ket'] ?? '')));
+                $isSP2D = $ketUpper === 'SP2D';
+                $isDitolak = $ketUpper === 'DITOLAK';
+
+                $nilaiKontrak = $this->parseCurrency($row['nilai_kontrak'] ?? 0);
+                $nilaiTagihan = $this->parseCurrency($row['nilai_tagihan'] ?? 0);
+                $sisaKontrak  = $this->parseCurrency($row['sisa_kontrak'] ?? 0);
+                $nilaiSp2d    = $this->resolveSp2dAmount($row, $isSP2D);
+
+                if ($isSP2D) {
+                    $goalCount++;
+                    $totalNilaiSp2d += $nilaiSp2d;
+                } elseif ($isDitolak) {
+                    $ditolakCount++;
+                } else {
+                    $inProcessCount++;
+                }
+
+                $totalNilaiKontrak += $nilaiKontrak;
+                $totalNilaiTagihan += $nilaiTagihan;
+                $totalSisaKontrak  += $sisaKontrak;
+
+                // Kelompokkan akumulasi nilai kontrak & SP2D per perusahaan (PT / Supplier)
+                $rawSupplier = trim((string) ($row['nama_supplier'] ?? ''));
+                $displaySupplier = $rawSupplier !== ''
+                    ? (preg_replace('/\s+/', ' ', $rawSupplier) ?? $rawSupplier)
+                    : 'Tanpa Nama Perusahaan';
+                $groupKey = mb_strtolower($displaySupplier, 'UTF-8');
+
+                if (!isset($ptGroups[$groupKey])) {
+                    $ptGroups[$groupKey] = [
+                        'nama_supplier'       => $displaySupplier,
+                        'total_berkas'        => 0,
+                        'sp2d_count'          => 0,
+                        'proses_count'        => 0,
+                        'ditolak_count'       => 0,
+                        'total_nilai_kontrak' => 0.0,
+                        'total_nilai_tagihan' => 0.0,
+                        'total_nilai_sp2d'    => 0.0,
+                        'items'               => [],
+                    ];
+                }
+
+                $ptGroups[$groupKey]['total_berkas']++;
+                if ($isSP2D) {
+                    $ptGroups[$groupKey]['sp2d_count']++;
+                } elseif ($isDitolak) {
+                    $ptGroups[$groupKey]['ditolak_count']++;
+                } else {
+                    $ptGroups[$groupKey]['proses_count']++;
+                }
+                $ptGroups[$groupKey]['total_nilai_kontrak'] += $nilaiKontrak;
+                $ptGroups[$groupKey]['total_nilai_tagihan'] += $nilaiTagihan;
+                $ptGroups[$groupKey]['total_nilai_sp2d']    += $nilaiSp2d;
+                $ptGroups[$groupKey]['items'][] = [
+                    'no_spp'           => (string) ($row['no_spp'] ?? ''),
+                    'nomor_kontrak'    => (string) ($row['nomor_kontrak'] ?? ''),
+                    'jenis_alat'       => (string) ($row['jenis_alat'] ?? ''),
+                    'no_sp2d'          => (string) ($row['no_sp2d'] ?? ''),
+                    'tgl_sp2d'         => (string) ($row['tgl_sp2d'] ?? ''),
+                    'ket'              => (string) ($row['ket'] ?? ''),
+                    'is_sp2d'          => $isSP2D,
+                    'is_ditolak'       => $isDitolak,
+                    'nilai_kontrak'    => $nilaiKontrak,
+                    'nilai_kontrak_rp' => $this->formatRupiah($nilaiKontrak),
+                    'nilai_sp2d'       => $nilaiSp2d,
+                    'nilai_sp2d_rp'    => $this->formatRupiah($nilaiSp2d),
+                ];
+
+                $activeStage = $this->resolvePipelineStage($row, $isSP2D, $isDitolak);
+                if ($activeStage !== null) {
+                    $pipelineCounts[$activeStage]++;
+                }
+
+                // Info tambahan untuk tabel: tahap aktif & penanda berkas tertahan
+                $daysInStage = $this->daysInStage($row, $activeStage);
+                $isTertahan = $daysInStage !== null && $daysInStage > $batasTertahan;
+                if ($isTertahan) {
+                    $tertahanCount++;
+                }
+                $rows[$rowIdx]['_tahap_aktif'] = $activeStage;
+                $rows[$rowIdx]['_hari_di_tahap'] = $daysInStage;
+                $rows[$rowIdx]['_tertahan'] = $isTertahan;
+            }
+
+            // Berkas dengan kunci (NO SPP / nomor BA) yang sama di lebih dari satu baris
+            $barisPerKunci = [];
+            foreach ($rows as $rowIdx => $row) {
+                if ($row['_key'] !== '') {
+                    $barisPerKunci[SppRecord::keyOf($row['_key'])][] = $rowIdx;
+                }
+            }
+            $dobel = [];
+            foreach ($barisPerKunci as $idxList) {
+                if (count($idxList) < 2) {
+                    continue;
+                }
+                $baris = array_map(fn ($i) => (int) ($rows[$i]['_row_index'] ?? 0), $idxList);
+                foreach ($idxList as $i) {
+                    $rows[$i]['_dobel_baris'] = $baris;
+                }
+                $dobel[] = ['key' => $rows[$idxList[0]]['_key'], 'baris' => $baris];
+            }
+
+            $goalPct = $total > 0 ? round(($goalCount / $total) * 100, 1) : 0;
+            $realisasiSp2dPct = $totalNilaiKontrak > 0 ? round(($totalNilaiSp2d / $totalNilaiKontrak) * 100, 1) : 0.0;
+
+            $rekapPt = array_values(array_map(function (array $pt) use ($totalNilaiSp2d) {
+                $pt['total_nilai_kontrak_rp'] = $this->formatRupiah($pt['total_nilai_kontrak']);
+                $pt['total_nilai_tagihan_rp'] = $this->formatRupiah($pt['total_nilai_tagihan']);
+                $pt['total_nilai_sp2d_rp']    = $this->formatRupiah($pt['total_nilai_sp2d']);
+                $pt['share_sp2d_pct']         = $totalNilaiSp2d > 0
+                    ? round(($pt['total_nilai_sp2d'] / $totalNilaiSp2d) * 100, 1)
+                    : 0.0;
+                $pt['realisasi_kontrak_pct']  = $pt['total_nilai_kontrak'] > 0
+                    ? round(($pt['total_nilai_sp2d'] / $pt['total_nilai_kontrak']) * 100, 1)
+                    : 0.0;
+                return $pt;
+            }, $ptGroups));
+
+            usort($rekapPt, function (array $a, array $b) {
+                $cmpSp2d = $b['total_nilai_sp2d'] <=> $a['total_nilai_sp2d'];
+                if ($cmpSp2d !== 0) {
+                    return $cmpSp2d;
+                }
+                $cmpKontrak = $b['total_nilai_kontrak'] <=> $a['total_nilai_kontrak'];
+                if ($cmpKontrak !== 0) {
+                    return $cmpKontrak;
+                }
+                return strcasecmp($a['nama_supplier'], $b['nama_supplier']);
+            });
+
+            $totalPt = count($rekapPt);
+            $totalPtSp2d = count(array_filter($rekapPt, fn (array $pt) => $pt['sp2d_count'] > 0));
+
+            return response()->json([
+                'success' => true,
+                'year'    => $year,
+                'total'   => $total,
+                'metrics' => [
+                    'total_berkas'        => $total,
+                    'goal_count'          => $goalCount,
+                    'in_process_count'    => $inProcessCount,
+                    'ditolak_count'       => $ditolakCount,
+                    'tertahan_count'      => $tertahanCount,
+                    'batas_tertahan_hari' => $batasTertahan,
+                    'goal_pct'            => $goalPct,
+                    'total_nilai_kontrak' => $totalNilaiKontrak,
+                    'total_nilai_kontrak_rp' => $this->formatRupiah($totalNilaiKontrak),
+                    'total_nilai_tagihan' => $totalNilaiTagihan,
+                    'total_nilai_tagihan_rp' => $this->formatRupiah($totalNilaiTagihan),
+                    'total_sisa_kontrak'  => $totalSisaKontrak,
+                    'total_sisa_kontrak_rp'  => $this->formatRupiah($totalSisaKontrak),
+                    'total_nilai_sp2d'    => $totalNilaiSp2d,
+                    'total_nilai_sp2d_rp'    => $this->formatRupiah($totalNilaiSp2d),
+                    'realisasi_sp2d_pct'  => $realisasiSp2dPct,
+                    'total_pt'            => $totalPt,
+                    'total_pt_sp2d'       => $totalPtSp2d,
+                    'rekap_sp2d_pt'       => $rekapPt,
+                    'pipeline_counts'     => $pipelineCounts,
+                    'dobel'               => $dobel,
+                ],
+                'data' => $rows,
+            ]);
+        } catch (YearSheetNotFoundException $e) {
+            return $e->render();
+        } catch (Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal mengambil data SPP: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * GET /api/spp/{no_spp}
+     * Detail 1 dokumen (36 kolom)
+     */
+    public function getSPP(string $no_spp, Request $request): JsonResponse
+    {
+        $year = (string) $request->query('year', '2026');
+
+        try {
+            $no_spp = SppKey::fromParam($no_spp);
+            $rows = $this->sheetsService->getAllRows($year);
+
+            foreach ($rows as $row) {
+                if (SppKey::matches($row, $no_spp)) {
+                    return response()->json([
+                        'success' => true,
+                        'data'    => $row,
+                    ]);
+                }
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => "Berkas dengan NO SPP {$no_spp} tidak ditemukan pada tahun {$year}.",
+            ], 404);
+        } catch (YearSheetNotFoundException $e) {
+            return $e->render();
+        } catch (Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal mengambil detail SPP: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * POST /api/spp
+     * Tambah data baris SPP baru
+     */
+    public function createSPP(StoreSPPRequest $request): JsonResponse
+    {
+        $year = (string) ($request->input('year') ?? '2026');
+        $validated = $request->validated();
+        // Kunci berkas: NO SPP, atau No BAP/BAST/BAPP bila NO SPP belum ada
+        $noSpp = SppKey::of($request->all());
+
+        try {
+            if ($conflict = $this->keyConflict($year, $noSpp)) {
+                return $this->keyConflictResponse($conflict, $noSpp);
+            }
+
+            if ($this->ditolakTanpaCatatan($request, null)) {
+                return $this->ditolakResponse();
+            }
+
+            if ($errors = SppRules::crossFieldErrors($request->all())) {
+                return SppRules::response($errors);
+            }
+
+            $data = $request->all();
+            // Berkas yang diinput pasti sudah masuk: tanggal masuk berkas kosong = tanggal hari ini (WIB),
+            // supaya berkas baru langsung tercatat di tahap 1 pipeline
+            if (trim((string) ($data['tgl_masuk_berkas'] ?? '')) === '') {
+                $data['tgl_masuk_berkas'] = now('Asia/Jakarta')->toDateString();
+            }
+            $this->sheetsService->addRow($year, $data);
+            if ($request->filled('catatan')) {
+                $this->saveCatatan($year, $noSpp, $request->input('catatan'));
+            }
+
+            $this->syncService->recordWebChange(
+                $year, 'spp_create', $noSpp, null, $this->rereadRow($year, $noSpp),
+                "Menambah berkas SPP '{$noSpp}'"
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Berkas SPP '{$noSpp}' berhasil ditambahkan ke Google Sheets.",
+            ], 201);
+        } catch (YearSheetNotFoundException $e) {
+            return $e->render();
+        } catch (Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal menambah data SPP: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * PUT /api/spp/{no_spp}
+     * Update data baris berkas SPP
+     */
+    public function updateSPP(string $no_spp, StoreSPPRequest $request): JsonResponse
+    {
+        $request->validated();
+        $year = (string) ($request->input('year') ?? $request->query('year', '2026'));
+        $no_spp = SppKey::fromParam($no_spp);
+
+        try {
+            $data = $request->all();
+            // Sinkron dulu agar edit langsung di spreadsheet sebelumnya tercatat terpisah
+            $allRows = $this->syncService->fetchAndSync($year);
+            $oldRow = $this->syncService->findRow($allRows, $no_spp);
+            if ($oldRow === null) {
+                return $this->berkasHilangResponse($no_spp);
+            }
+            if (count($baris = $this->barisDenganKunci($allRows, $no_spp)) > 1) {
+                return $this->dobelResponse($no_spp, $baris);
+            }
+
+            // Kunci setelah disimpan (mis. berkas BAP yang kini diberi NO SPP): harus ada & tidak dobel
+            $newNoSpp = SppKey::of(array_merge($oldRow, array_intersect_key($data, array_flip(GoogleSheetsService::FIELD_KEYS))));
+            if ($newNoSpp === '') {
+                $msg = 'Berkas harus punya NO SPP, atau No BAP / BAST / BAPP bila NO SPP belum ada.';
+
+                return response()->json(['success' => false, 'message' => $msg, 'errors' => ['no_spp' => [$msg]]], 422);
+            }
+            if (SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp)
+                && ($conflict = $this->keyConflict($year, $newNoSpp, $no_spp, $allRows))) {
+                return $this->keyConflictResponse($conflict, $newNoSpp);
+            }
+
+            $existingCatatan = SppCatatan::findFor($year, $no_spp);
+            if ($this->ditolakTanpaCatatan($request, $existingCatatan?->catatan, $oldRow['ket'] ?? null)) {
+                return $this->ditolakResponse();
+            }
+
+            // Aturan antar-kolom: data lama + yang dikirim, hanya aturan yang kolomnya ikut diubah
+            $changed = array_values(array_intersect(array_keys($data), GoogleSheetsService::FIELD_KEYS));
+            $effective = array_merge($oldRow ?? [], array_intersect_key($data, array_flip($changed)));
+            if ($errors = SppRules::crossFieldErrors($effective, $changed)) {
+                return SppRules::response($errors);
+            }
+
+            $this->sheetsService->updateRowByNoSpp($year, $no_spp, $data, isset($oldRow['_row_index']) ? (int) $oldRow['_row_index'] : null);
+
+            // Kunci berkas berubah lewat web (NO SPP diganti / baru diisi): catatan ikut pindah
+            if ($existingCatatan && SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp)) {
+                SppCatatan::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf($newNoSpp))->delete();
+                $existingCatatan->update(['no_spp' => mb_substr($newNoSpp, 0, 191), 'no_spp_key' => SppRecord::keyOf($newNoSpp)]);
+            }
+            if ($request->has('catatan')) {
+                $this->saveCatatan($year, $newNoSpp, $request->input('catatan'));
+            }
+            $this->syncService->recordWebChange(
+                $year, 'spp_update', $no_spp, $oldRow, $this->rereadRow($year, $newNoSpp),
+                "Mengubah berkas SPP '{$newNoSpp}'"
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Berkas SPP '{$no_spp}' berhasil diperbarui.",
+            ]);
+        } catch (YearSheetNotFoundException $e) {
+            return $e->render();
+        } catch (Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal memperbarui SPP: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * POST /api/spp/milestone
+     * Update kilat tanggal satu tahap alur / tandai SP2D
+     */
+    public function updateMilestone(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'no_spp'      => 'required|string',
+            'stage'       => 'required|string|in:tgl_masuk_berkas,cek_kelengkapan,buat_spp,ktu_ttd_ppk,berkas_kembali,otp_ppk,ke_spm,sp2d',
+            'date'        => 'nullable|string',
+            'is_sp2d'     => 'nullable|boolean',
+            'year'        => 'nullable|string',
+            'no_sp2d'     => ['nullable', 'string', Rule::requiredIf(fn () => $request->boolean('is_sp2d'))],
+            'tgl_sp2d'    => ['nullable', 'string', Rule::requiredIf(fn () => $request->boolean('is_sp2d'))],
+            'nilai_sp2d'  => ['nullable', 'string', Rule::requiredIf(fn () => $request->boolean('is_sp2d')), 'regex:' . StoreSPPRequest::CURRENCY_PATTERN],
+        ], [
+            'no_sp2d.required'   => 'Nomor SP2D wajib diisi untuk menandai SP2D terbit.',
+            'tgl_sp2d.required'  => 'Tanggal SP2D wajib diisi untuk menandai SP2D terbit.',
+            'nilai_sp2d.required' => 'Nilai SP2D wajib diisi untuk menandai SP2D terbit.',
+            'nilai_sp2d.regex'   => 'Nilai SP2D harus berupa angka, mis. Rp 1.500.000.',
+        ]);
+
+        $year = (string) ($request->input('year') ?? '2026');
+        $noSpp = (string) $request->input('no_spp');
+        $stage = (string) $request->input('stage');
+        $date = (string) ($request->input('date') ?? '');
+        $isSP2D = (bool) $request->input('is_sp2d', false);
+
+        $extraSp2d = [
+            'no_sp2d'    => $request->input('no_sp2d'),
+            'tgl_sp2d'   => $request->input('tgl_sp2d'),
+            'nilai_sp2d' => $request->input('nilai_sp2d'),
+        ];
+
+        try {
+            $allRows = $this->syncService->fetchAndSync($year);
+            $oldRow = $this->syncService->findRow($allRows, $noSpp);
+            if ($oldRow === null) {
+                return $this->berkasHilangResponse($noSpp);
+            }
+            if (count($baris = $this->barisDenganKunci($allRows, $noSpp)) > 1) {
+                return $this->dobelResponse($noSpp, $baris);
+            }
+
+            if ($isSP2D) {
+                $effective = array_merge($oldRow ?? [], $extraSp2d, ['ket' => 'SP2D']);
+                if ($errors = SppRules::crossFieldErrors($effective, ['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
+                    return SppRules::response($errors);
+                }
+            }
+
+            $this->sheetsService->updateMilestone($year, $noSpp, $stage, $date, $isSP2D, $extraSp2d, isset($oldRow['_row_index']) ? (int) $oldRow['_row_index'] : null);
+
+            $stageLabel = $stage === 'sp2d' ? 'SP2D' : SppSyncService::fieldLabel($stage);
+            $logDescription = match (true) {
+                $isSP2D      => "Menandai berkas SPP '{$noSpp}' SP2D Terbit",
+                $date === '' => "Membatalkan tahap {$stageLabel} berkas SPP '{$noSpp}'",
+                default      => "Menyelesaikan tahap {$stageLabel} berkas SPP '{$noSpp}'",
+            };
+            $this->syncService->recordWebChange(
+                $year, 'spp_milestone', $noSpp, $oldRow, $this->rereadRow($year, $noSpp), $logDescription
+            );
+
+            $message = "Tahapan berkas '{$noSpp}' berhasil diperbarui.";
+            if ($isSP2D) {
+                $message = "Berkas '{$noSpp}' berhasil ditandai SP2D Terbit.";
+            } elseif ($date === '') {
+                $message = "Tahapan berkas '{$noSpp}' berhasil dibatalkan.";
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+            ]);
+        } catch (YearSheetNotFoundException $e) {
+            return $e->render();
+        } catch (Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal memperbarui tahapan: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * DELETE /api/spp/{no_spp}
+     * Hapus baris berkas SPP
+     */
+    public function deleteSPP(string $no_spp, Request $request): JsonResponse
+    {
+        $year = (string) ($request->input('year') ?? $request->query('year', '2026'));
+        $no_spp = SppKey::fromParam($no_spp);
+
+        try {
+            $allRows = $this->syncService->fetchAndSync($year);
+            $oldRow = $this->syncService->findRow($allRows, $no_spp);
+            if ($oldRow === null) {
+                return $this->berkasHilangResponse($no_spp);
+            }
+            if (count($baris = $this->barisDenganKunci($allRows, $no_spp)) > 1) {
+                return $this->dobelResponse($no_spp, $baris);
+            }
+
+            $this->sheetsService->deleteRowByNoSpp($year, $no_spp);
+            SppCatatan::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf($no_spp))->delete();
+
+            $this->syncService->recordWebChange(
+                $year, 'spp_delete', $no_spp, $oldRow, null,
+                "Menghapus berkas SPP '{$no_spp}'"
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Berkas SPP '{$no_spp}' berhasil dihapus dari sheet {$year}.",
+            ]);
+        } catch (YearSheetNotFoundException $e) {
+            return $e->render();
+        } catch (Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal menghapus berkas SPP: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+}

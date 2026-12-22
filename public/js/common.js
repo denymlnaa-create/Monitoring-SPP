@@ -1,0 +1,290 @@
+// ==========================================
+// UTILITAS BERSAMA, AUTENTIKASI & DROPDOWN TAHUN
+// ==========================================
+function resolveInitialYear() {
+    const urlYear = (new URLSearchParams(window.location.search).get('year') || '').trim();
+    return /^\d{4}$/.test(urlYear) ? urlYear : '2026';
+}
+
+let currentYear = resolveInitialYear();
+let availableYears = ['2026', '2027'];
+
+function isAdminUser() {
+    return Boolean(window.APP_AUTH && window.APP_AUTH.isAdmin);
+}
+
+function isEditorUser() {
+    return Boolean(window.APP_AUTH && (window.APP_AUTH.canEdit || window.APP_AUTH.isEditor));
+}
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatRupiahClient(value) {
+    const num = Math.round(Number(value) || 0);
+    return 'Rp ' + num.toLocaleString('id-ID');
+}
+
+function handleUnauthorizedResponse(res) {
+    if (res && res.status === 401) {
+        window.location.href = '/login';
+        return true;
+    }
+    return false;
+}
+
+async function apiFetchJson(url, options = {}) {
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+    const res = await fetch(url, {
+        ...options,
+        headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
+            ...(options.headers || {}),
+        },
+    });
+    if (handleUnauthorizedResponse(res)) {
+        return null;
+    }
+    return await res.json();
+}
+
+let toastTimeout = null;
+function showToast(message, type = 'info') {
+    const toast = document.getElementById('toast');
+    const msgEl = document.getElementById('toast-message');
+    const iconEl = document.getElementById('toast-icon');
+    if (!toast || !msgEl || !iconEl) return;
+
+    msgEl.innerText = message;
+    if (type === 'success') {
+        iconEl.innerHTML = '<i class="fa-solid fa-circle-check text-emerald-400"></i>';
+    } else if (type === 'error') {
+        iconEl.innerHTML = '<i class="fa-solid fa-circle-xmark text-rose-400"></i>';
+    } else {
+        iconEl.innerHTML = '<i class="fa-solid fa-circle-info text-blue-400"></i>';
+    }
+
+    toast.classList.remove('translate-y-8', 'scale-95', 'opacity-0');
+    if (toastTimeout) clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => {
+        toast.classList.add('translate-y-8', 'scale-95', 'opacity-0');
+    }, 3500);
+}
+
+function toggleSmoothDrawer(menuId, chevronId, btnId, onBeforeOpen = null) {
+    const menu = document.getElementById(menuId);
+    if (!menu) return;
+    if (menu.classList.contains('hidden')) {
+        if (typeof onBeforeOpen === 'function') onBeforeOpen();
+        openSmoothDrawer(menuId, chevronId, btnId);
+    } else {
+        closeSmoothDrawer(menuId, chevronId, btnId);
+    }
+}
+
+function openSmoothDrawer(menuId, chevronId, btnId) {
+    const menu = document.getElementById(menuId);
+    const chevron = document.getElementById(chevronId);
+    const btn = document.getElementById(btnId);
+    if (!menu) return;
+
+    if (menu._closeTimer) {
+        clearTimeout(menu._closeTimer);
+        menu._closeTimer = null;
+    }
+    menu.classList.remove('hidden');
+    void menu.offsetWidth;
+    requestAnimationFrame(() => {
+        menu.classList.add('is-open');
+    });
+    if (chevron) chevron.classList.add('rotate-180');
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+}
+
+function closeSmoothDrawer(menuId, chevronId, btnId) {
+    const menu = document.getElementById(menuId);
+    const chevron = document.getElementById(chevronId);
+    const btn = document.getElementById(btnId);
+    if (!menu || menu.classList.contains('hidden')) return;
+
+    menu.classList.remove('is-open');
+    if (chevron) chevron.classList.remove('rotate-180');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+
+    if (menu._closeTimer) clearTimeout(menu._closeTimer);
+    menu._closeTimer = setTimeout(() => {
+        menu.classList.add('hidden');
+        menu._closeTimer = null;
+    }, 200);
+}
+
+function toggleYearDrawer() {
+    toggleSmoothDrawer(
+        'year-drawer-menu',
+        'year-drawer-chevron',
+        'year-drawer-btn',
+        () => {
+            if (typeof closeFilterDrawer === 'function') closeFilterDrawer();
+        }
+    );
+}
+
+function openYearDrawer() {
+    if (typeof closeFilterDrawer === 'function') closeFilterDrawer();
+    openSmoothDrawer('year-drawer-menu', 'year-drawer-chevron', 'year-drawer-btn');
+}
+
+function closeYearDrawer() {
+    closeSmoothDrawer('year-drawer-menu', 'year-drawer-chevron', 'year-drawer-btn');
+}
+
+function syncYearNavigationLinks() {
+    document.querySelectorAll('.active-year-label').forEach(el => {
+        el.innerText = currentYear;
+    });
+
+    const activeLabel = document.getElementById('year-active-label');
+    if (activeLabel) activeLabel.innerText = currentYear;
+
+    const routes = window.APP_ROUTES || {};
+    const yearParam = `?year=${encodeURIComponent(currentYear)}`;
+
+    const rekapBtn = document.getElementById('nav-rekap-sp2d-btn');
+    if (rekapBtn && routes.rekapSp2d) {
+        rekapBtn.href = `${routes.rekapSp2d}${yearParam}`;
+    }
+
+    const backHeaderBtn = document.getElementById('nav-back-dashboard-btn');
+    if (backHeaderBtn && routes.dashboard) {
+        backHeaderBtn.href = `${routes.dashboard}${yearParam}`;
+    }
+
+    const backPageBtn = document.getElementById('rekap-back-link');
+    if (backPageBtn && routes.dashboard) {
+        backPageBtn.href = `${routes.dashboard}${yearParam}`;
+    }
+
+    const riwayatBtn = document.getElementById('nav-riwayat-btn');
+    if (riwayatBtn && routes.riwayat) {
+        riwayatBtn.href = `${routes.riwayat}${yearParam}`;
+    }
+}
+
+async function fetchStatus() {
+    try {
+        const result = await apiFetchJson('/api/status');
+        if (result && result.success && result.years) {
+            renderYearSwitcher(result.years);
+        }
+    } catch (err) {
+        console.error("Gagal memeriksa status koneksi:", err);
+    }
+}
+
+function renderYearSwitcher(years) {
+    availableYears = Array.isArray(years) && years.length > 0 ? years.map(String) : ['2026'];
+
+    const activeLabel = document.getElementById('year-active-label');
+    if (activeLabel) activeLabel.innerText = currentYear;
+
+    const listEl = document.getElementById('year-dropdown-list');
+    if (!listEl) return;
+
+    let html = '';
+    availableYears.forEach(y => {
+        const isActive = (String(y) === String(currentYear));
+        const activeClass = isActive
+            ? 'bg-emerald-50 text-[#0e5935] font-bold'
+            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-semibold';
+        const checkIcon = isActive ? '<i class="fa-solid fa-check text-[10px]"></i>' : '';
+        html += `
+            <button type="button" onclick="switchYear('${escapeHtml(y)}')" id="tab-year-${escapeHtml(y)}"
+                class="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all ${activeClass}">
+                <span>${escapeHtml(y)}</span>
+                ${checkIcon}
+            </button>
+        `;
+    });
+    listEl.innerHTML = html;
+}
+
+function switchYear(year) {
+    currentYear = String(year);
+    renderYearSwitcher(availableYears);
+    syncYearNavigationLinks();
+    closeYearDrawer();
+
+    try {
+        const nextUrl = `${window.location.pathname}?year=${encodeURIComponent(currentYear)}`;
+        window.history.replaceState({}, '', nextUrl);
+    } catch (e) {}
+
+    if (typeof window.onYearChanged === 'function') {
+        window.onYearChanged(currentYear);
+    }
+}
+
+async function promptCreateNewYear() {
+    closeYearDrawer();
+    if (!isAdminUser()) {
+        showToast("Fitur tambah tahun baru khusus untuk akun Admin.", "error");
+        return;
+    }
+    const newYear = prompt("Masukkan tahun anggaran baru (contoh: 2028):");
+    if (!newYear || !/^\d{4}$/.test(newYear.trim())) return;
+
+    try {
+        const result = await apiFetchJson('/api/sheets/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ year: newYear.trim() })
+        });
+        if (!result) return;
+        if (result.success) {
+            showToast(result.message, "success");
+            fetchStatus();
+            switchYear(newYear.trim());
+        } else {
+            showToast(result.message, "error");
+        }
+    } catch (err) {
+        showToast("Gagal membuat sheet: " + err.message, "error");
+    }
+}
+
+function refreshData() {
+    if (typeof window.onYearChanged === 'function') {
+        window.onYearChanged(currentYear);
+    }
+    showToast("Menyinkronkan data dengan Google Sheets...", "info");
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    syncYearNavigationLinks();
+    renderYearSwitcher(availableYears);
+    fetchStatus();
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            closeYearDrawer();
+        }
+    });
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('#year-drawer-wrapper')) {
+            closeYearDrawer();
+        }
+    });
+
+    if (typeof window.onPageReady === 'function') {
+        window.onPageReady();
+    }
+});

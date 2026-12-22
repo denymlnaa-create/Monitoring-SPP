@@ -1,0 +1,128 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\JenisAlat;
+use App\Models\SppRecord;
+use App\Models\Supplier;
+use App\Services\ActivityLogger;
+use App\Services\GoogleSheetsService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * Daftar pilihan dropdown di form SPP: nama PT / supplier dan jenis alat / barang.
+ *
+ * - PT: dropdown dimulai kosong; PT masuk daftar saat pertama kali ditambahkan lewat tombol "Tambah".
+ * - Jenis alat: daftar tetap (sama dengan dropdown kolom JENIS ALAT di spreadsheet); alat baru
+ *   yang ditambah dari web ikut dimasukkan ke dropdown spreadsheet.
+ */
+class MasterDataController extends Controller
+{
+    public function __construct(
+        protected ActivityLogger $logger,
+        protected GoogleSheetsService $sheets,
+    ) {}
+
+    public function index(): JsonResponse
+    {
+        return response()->json([
+            'success' => true,
+            'suppliers' => Supplier::where('tampil_di_pilihan', true)->orderBy('nama')->pluck('nama'),
+            'alat' => JenisAlat::orderBy('nama')->pluck('nama'),
+        ]);
+    }
+
+    public function store(Request $request, string $type): JsonResponse
+    {
+        abort_unless(in_array($type, ['supplier', 'alat'], true), 404);
+
+        $validated = $request->validate([
+            'nama' => 'required|string|max:255',
+        ], [
+            'nama.required' => 'Nama wajib diisi.',
+            'nama.max' => 'Nama maksimal 255 karakter.',
+        ]);
+
+        $nama = preg_replace('/\s+/u', ' ', trim($validated['nama'])) ?? trim($validated['nama']);
+        if ($nama === '') {
+            return response()->json(['success' => false, 'message' => 'Nama wajib diisi.'], 422);
+        }
+
+        return $type === 'supplier' ? $this->storeSupplier($nama) : $this->storeAlat($nama);
+    }
+
+    protected function storeSupplier(string $nama): JsonResponse
+    {
+        $supplier = Supplier::firstOrCreate(
+            ['nama_normalized' => Supplier::normalizeName($nama)],
+            ['nama' => $nama]
+        );
+
+        if ($supplier->tampil_di_pilihan) {
+            return $this->alreadyExists($supplier->nama);
+        }
+
+        // PT yang sebelumnya hanya tercatat dari spreadsheet: tampilkan di dropdown
+        $supplier->update(['tampil_di_pilihan' => true]);
+
+        // Sambungkan berkas yang sudah ada dengan nama PT yang sama ke PT ini
+        SppRecord::whereNull('supplier_id')
+            ->whereRaw('LOWER(TRIM(nama_supplier)) = ?', [$supplier->nama_normalized])
+            ->update(['supplier_id' => $supplier->id]);
+        $this->logCreated('PT / supplier', $supplier->nama);
+
+        return $this->created($supplier->nama, "'{$supplier->nama}' ditambahkan ke daftar PT / supplier.");
+    }
+
+    protected function storeAlat(string $nama): JsonResponse
+    {
+        $alat = JenisAlat::firstOrCreate(
+            ['nama_normalized' => JenisAlat::normalizeName($nama)],
+            ['nama' => $nama]
+        );
+
+        // Masukkan juga ke dropdown spreadsheet (aturannya ketat). Gagal di sini tidak membatalkan.
+        $sheetNote = '';
+        try {
+            $this->sheets->addJenisAlatToSheetValidation($alat->nama);
+        } catch (Throwable $e) {
+            Log::warning("Gagal menambah '{$alat->nama}' ke dropdown JENIS ALAT di spreadsheet: ".$e->getMessage());
+            $sheetNote = ' (Catatan: dropdown di spreadsheet belum ikut diperbarui, tambahkan manual.)';
+        }
+
+        if (! $alat->wasRecentlyCreated) {
+            return $this->alreadyExists($alat->nama, $sheetNote);
+        }
+
+        $this->logCreated('jenis alat / barang', $alat->nama);
+
+        return $this->created($alat->nama, "'{$alat->nama}' ditambahkan ke daftar jenis alat / barang.".$sheetNote);
+    }
+
+    protected function logCreated(string $label, string $nama): void
+    {
+        $this->logger->log('master_create', "Menambahkan {$label} baru '{$nama}' ke daftar pilihan.", [
+            'subject_type' => 'master',
+            'subject_key' => $nama,
+            'new' => ['nama' => $nama],
+        ]);
+    }
+
+    protected function created(string $nama, string $message): JsonResponse
+    {
+        return response()->json(['success' => true, 'created' => true, 'nama' => $nama, 'message' => $message], 201);
+    }
+
+    protected function alreadyExists(string $nama, string $note = ''): JsonResponse
+    {
+        return response()->json([
+            'success' => true,
+            'created' => false,
+            'nama' => $nama,
+            'message' => "'{$nama}' sudah ada di daftar, langsung dipilih.".$note,
+        ]);
+    }
+}
