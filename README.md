@@ -1,59 +1,141 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Dashboard Monitoring SPP & SP2D — Alsintan Prapanen
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Aplikasi web untuk memantau alur berkas pembayaran kontrak **SPP/SPM sampai terbit SP2D** pada kegiatan Alsintan Prapanen, Direktorat Jenderal Prasarana dan Sarana Pertanian (Ditjen PSP), Kementerian Pertanian.
 
-## About Laravel
+Data berkas SPP tetap disimpan di **Google Sheets** (satu tab per tahun anggaran), sehingga staf masih bisa bekerja di spreadsheet seperti biasa. Aplikasi ini membaca dan menulis ke spreadsheet tersebut, lalu menampilkannya sebagai dashboard.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Fitur
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- **Dashboard** berisi kartu ringkasan (total berkas, dalam proses, SP2D terbit, ditolak, tertahan) dan grafik capaian.
+- **Pipeline 7 tahap**: Masuk Berkas → Cek Kelengkapan → Buat SPP → TTD PPK → Berkas Kembali → OTP PPK → Ke SPM, sampai SP2D atau Ditolak.
+- **Tambah, ubah, dan hapus berkas SPP** dengan validasi isian, peringatan data ganda, nilai terbilang, dan draf otomatis supaya isian tidak hilang saat form tertutup.
+- **Rekap nilai SP2D per perusahaan.**
+- **Master data** penyedia (PT/CV) dan jenis alat untuk pilihan dropdown.
+- **Riwayat aktivitas** (khusus Admin): perubahan lewat web langsung tercatat. Perubahan yang diketik langsung di spreadsheet ikut tercatat saat aplikasi memuat data (sinkron), jadi tidak seketika.
+- **Kelola pengguna** dengan tiga peran: Admin, Editor, dan Read Only.
+- **Login** dengan CAPTCHA hitungan.
+- **Panduan pengguna** di dalam aplikasi (`/panduan`).
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Teknologi
 
-## Learning Laravel
+| Bagian | Yang dipakai |
+|---|---|
+| Backend | Laravel 12, PHP 8.2+ |
+| Database | MySQL 8 (pengguna, riwayat aktivitas, master data, salinan data SPP) |
+| Sumber data SPP | Google Sheets API v4 lewat *service account* |
+| Tampilan | Blade, Tailwind (CDN), Chart.js, Font Awesome, JavaScript biasa di `public/js/` |
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+## Persiapan
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+Yang dibutuhkan:
 
-## Laravel Sponsors
+- PHP 8.2 atau lebih baru, beserta Composer
+- MySQL 8
+- Akun Google Cloud dengan **Google Sheets API** aktif dan satu *service account*
+- Spreadsheet Google yang di-*share* ke email service account sebagai **Editor**
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+> Untuk pengembangan di Windows, [Laragon](https://laragon.org) sudah menyediakan PHP, MySQL, dan Composer.
 
-### Premium Partners
+## Instalasi
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+```bash
+git clone <url-repo>
+cd dashboard-spp-laravel
+composer install
+cp .env.example .env
+php artisan key:generate
+```
 
-## Contributing
+### 1. Atur `.env`
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+```env
+APP_NAME="Dashboard SPP"
+APP_URL=http://localhost
 
-## Code of Conduct
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=dashboard_spp
+DB_USERNAME=...
+DB_PASSWORD=...
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+SPREADSHEET_ID=          # ID dari URL spreadsheet: .../spreadsheets/d/<ID>/edit
+GOOGLE_APPLICATION_CREDENTIALS=storage/app/credentials.json
+```
 
-## Security Vulnerabilities
+### 2. Pasang kredensial Google
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+1. Di Google Cloud Console, buka service account lalu pilih **Keys → Add key → JSON**.
+2. Simpan file yang diunduh sebagai `storage/app/credentials.json`.
+3. *Share* spreadsheet ke alamat `client_email` yang ada di file tersebut, dengan akses **Editor**.
 
-## License
+> ⚠️ `credentials.json` dan `.env` bersifat **rahasia**. Keduanya sudah diabaikan oleh `.gitignore`, jadi jangan pernah di-commit atau dikirim lewat chat.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+### 3. Buat tabel dan akun awal
+
+```bash
+php artisan migrate --seed
+```
+
+Seeder membuat tiga akun: `admin`, `editor`, dan `viewer`.
+
+- Password awal diambil dari `SEED_ADMIN_PASSWORD`, `SEED_EDITOR_PASSWORD`, dan `SEED_VIEWER_PASSWORD` di `.env`.
+- Kalau dikosongkan, password dibuat acak dan **ditampilkan sekali** di terminal. Segera ganti setelah login.
+- Seeder tidak menimpa akun yang sudah ada, jadi aman dijalankan ulang.
+
+### 4. Jalankan
+
+```bash
+php artisan serve
+```
+
+Buka `http://localhost:8000`, login sebagai admin, lalu buka `/test-connection` untuk memastikan spreadsheet bisa diakses.
+
+## Format spreadsheet
+
+- **Satu tab per tahun anggaran**, dengan nama tab berupa angka tahun saja: `2026`, `2027`, dan seterusnya.
+- Setiap tab memakai **36 kolom tetap (A sampai AJ)** dengan urutan header yang sama persis seperti di `GoogleSheetsService::HEADERS`. Jika header tidak cocok, aplikasi menolak membaca tab tersebut supaya data tidak tertukar kolom.
+- Setiap berkas dikenali dari kolom **NO SPP/SPM** (kolom M).
+- Kolom **KET** berisi `SP2D` jika sudah selesai, `DITOLAK` jika ditolak, atau kosong jika masih diproses.
+- Tab tahun baru dibuat Admin dari aplikasi, bukan dibuat otomatis.
+
+Lihat [CLAUDE.md](CLAUDE.md) untuk catatan arsitektur yang lebih rinci.
+
+## Peran pengguna
+
+| Peran | Hak akses |
+|---|---|
+| **Admin** | Semua akses, termasuk kelola pengguna, riwayat aktivitas, dan buat tab tahun |
+| **Editor** | Lihat data, tambah/ubah/hapus berkas, update tahap, tambah master data |
+| **Read Only** | Hanya melihat dashboard dan rekap |
+
+## Mengganti spreadsheet atau service account
+
+Kode tidak perlu diubah. Cukup:
+
+1. Ganti `SPREADSHEET_ID` di `.env`, atau timpa `storage/app/credentials.json`.
+2. Pastikan spreadsheet sudah di-*share* ke email service account yang dipakai.
+3. Jalankan `php artisan config:clear`, lalu cek lewat `/test-connection`.
+
+Jika berpindah ke spreadsheet dengan isi yang berbeda, kosongkan tabel `spp_records` terlebih dahulu. Tujuannya agar riwayat aktivitas tidak penuh dengan catatan hapus/tambah palsu.
+
+## Pengujian
+
+```bash
+php artisan test
+```
+
+Tes memakai SQLite in-memory dan **tidak menyentuh Google Sheets asli**, karena layanan spreadsheet di-*mock*.
+
+## Sebelum dipakai di server (produksi)
+
+- [ ] `APP_ENV=production` dan `APP_DEBUG=false`
+- [ ] Akun MySQL khusus aplikasi, bukan `root` tanpa password
+- [ ] HTTPS aktif
+- [ ] Semua password akun awal sudah diganti
+- [ ] Urutan: `composer install --no-dev` → `php artisan migrate --seed` → `php artisan optimize`. Seed harus **sebelum** `optimize`, karena setelah config di-cache isi `SEED_*_PASSWORD` di `.env` tidak terbaca lagi dan password awal akan dibuat acak.
+- [ ] Backup database terjadwal
+
+## Pengembang
+
+Dibuat oleh Andika Deny Maulana (D-3 Sistem Informasi, UPN "Veteran" Jakarta) sebagai proyek magang di Ditjen PSP, Kementerian Pertanian, 2026.
