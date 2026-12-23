@@ -4,41 +4,13 @@
     <title>{{ $pageTitle ?? 'Monitoring SPP & SP2D - Alsintan Prapanen Ditjen PSP' }}</title>
     <link rel="icon" type="image/png" href="{{ asset('logo-kementan.png') }}?v={{ filemtime(public_path('logo-kementan.png')) }}">
 
-    <!-- Google Fonts: Plus Jakarta Sans -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['"Plus Jakarta Sans"', 'sans-serif'],
-                    },
-                    colors: {
-                        kementan: {
-                            50: '#f0fdf4',
-                            100: '#dcfce7',
-                            600: '#16a34a',
-                            700: '#15803d',
-                            800: '#165a36',
-                            900: '#0e5935',
-                        }
-                    }
-                }
-            }
-        }
-    </script>
-
-    <!-- Font Awesome 6 -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    {{-- Semua aset disajikan dari server sendiri, tanpa CDN. Tailwind dikompilasi ke public/css/app.css
+         (npm run build, lihat tailwind.config.js); pustaka pihak ketiga ada di public/vendor. --}}
+    <link rel="preload" href="{{ asset('vendor/plus-jakarta-sans/plus-jakarta-sans-latin-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ asset('vendor/fontawesome/css/all.min.css') }}?v={{ filemtime(public_path('vendor/fontawesome/css/all.min.css')) }}">
 
     @if(!empty($includeChartJs))
-        <!-- Chart.js CDN -->
-        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+        <script src="{{ asset('vendor/chartjs/chart.umd.min.js') }}?v={{ filemtime(public_path('vendor/chartjs/chart.umd.min.js')) }}"></script>
     @endif
 
     <style>
@@ -161,3 +133,10 @@
             border-radius: 9999px;
         }
     </style>
+
+    {{-- Gaya khusus satu halaman: tulis dalam @push('gaya-halaman') sebelum @include('partials.head-assets') --}}
+    @stack('gaya-halaman')
+
+    {{-- Tailwind wajib paling akhir di <head>, sama seperti play CDN dulu: kelas utilitas menang
+         atas gaya kustom dan Font Awesome bila bentrok (misalnya text-xs pada ikon). --}}
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">

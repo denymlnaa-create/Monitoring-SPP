@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\MasterDataController;
+use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SPPController;
 use App\Http\Controllers\SheetsController;
 use App\Http\Controllers\UserController;
@@ -19,6 +20,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/spp', [SPPController::class, 'listSPP']);
     Route::get('/spp/{no_spp}', [SPPController::class, 'getSPP']);
     Route::get('/master-data', [MasterDataController::class, 'index']);
+
+    // Ganti password akun sendiri (semua peran)
+    Route::put('/profile/password', [ProfileController::class, 'updatePassword']);
 
     // Akses Tulis Data SPP (Admin & Editor)
     Route::middleware('editor')->group(function () {

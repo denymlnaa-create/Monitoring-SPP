@@ -14,12 +14,18 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // Aktifkan pembacaan cookie & sesi login web pada route API dashboard
+        // Aktifkan pembacaan cookie & sesi login web pada route API dashboard.
+        // Karena API memakai sesi login (cookie), permintaan POST/PUT/DELETE wajib membawa token CSRF
+        // (header X-CSRF-TOKEN dari <meta name="csrf-token">, dikirim apiFetchJson di common.js).
         $middleware->api(prepend: [
             \Illuminate\Cookie\Middleware\EncryptCookies::class,
             \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
             \Illuminate\Session\Middleware\StartSession::class,
+            \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class,
         ]);
+        // Header keamanan untuk semua respons (halaman & API)
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
+
         // Parameter tahun = nama tab spreadsheet, wajib 4 digit
         $middleware->api(append: [
             \App\Http\Middleware\ValidateYearParam::class,

@@ -275,6 +275,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeYearDrawer();
+            closeModalPassword();
         }
     });
 
@@ -288,3 +289,71 @@ document.addEventListener('DOMContentLoaded', () => {
         window.onPageReady();
     }
 });
+
+// ==========================================
+// GANTI PASSWORD AKUN SENDIRI (SEMUA PERAN)
+// ==========================================
+function openModalPassword() {
+    const modal = document.getElementById('modal-ganti-password');
+    if (!modal) return;
+    clearTimeout(modal._closeTimer);
+    document.getElementById('form-ganti-password')?.reset();
+    showPasswordError('');
+    modal.classList.remove('hidden');
+    void modal.offsetWidth;
+    requestAnimationFrame(() => modal.classList.add('is-open'));
+    setTimeout(() => document.getElementById('pwd_current')?.focus(), 80);
+}
+
+function closeModalPassword() {
+    const modal = document.getElementById('modal-ganti-password');
+    if (!modal || modal.classList.contains('hidden')) return;
+    modal.classList.remove('is-open');
+    modal._closeTimer = setTimeout(() => modal.classList.add('hidden'), 240);
+}
+
+function showPasswordError(message) {
+    const el = document.getElementById('pwd-error');
+    if (!el) return;
+    el.innerText = message;
+    el.classList.toggle('hidden', !message);
+}
+
+async function handlePasswordSubmit(e) {
+    e.preventDefault();
+    const current = document.getElementById('pwd_current').value;
+    const password = document.getElementById('pwd_new').value;
+    const confirmation = document.getElementById('pwd_confirm').value;
+
+    // Pengecekan cepat di browser; aturan sebenarnya tetap dicek server
+    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+        showPasswordError('Password baru minimal 8 karakter, berisi huruf dan angka.');
+        return;
+    }
+    if (password !== confirmation) {
+        showPasswordError('Ulangi password baru belum sama.');
+        return;
+    }
+
+    const btn = document.getElementById('btn-save-password');
+    if (btn) btn.disabled = true;
+    try {
+        const result = await apiFetchJson('/api/profile/password', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ current_password: current, password, password_confirmation: confirmation }),
+        });
+        if (!result) return;
+        if (result.success) {
+            closeModalPassword();
+            showToast(result.message || 'Password berhasil diganti.', 'success');
+        } else {
+            const firstError = result.errors ? Object.values(result.errors)[0]?.[0] : null;
+            showPasswordError(firstError || result.message || 'Gagal mengganti password.');
+        }
+    } catch (err) {
+        showPasswordError('Terjadi kesalahan: ' + err.message);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}

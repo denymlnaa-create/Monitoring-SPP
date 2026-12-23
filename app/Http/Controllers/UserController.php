@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\ActivityLogger;
+use App\Support\PasswordRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -48,7 +49,7 @@ class UserController extends Controller
         $validated = $request->validate([
             'name'     => 'required|string|max:100',
             'username' => ['required', 'string', 'min:3', 'max:50', 'regex:/^[a-zA-Z0-9._-]+$/', 'unique:users,username'],
-            'password' => 'required|string|min:6',
+            'password' => PasswordRules::rules(),
             'role'     => 'required|in:admin,editor,read_only',
         ], [
             'name.required'     => 'Nama lengkap wajib diisi.',
@@ -56,8 +57,8 @@ class UserController extends Controller
             'username.min'      => 'Username minimal 3 karakter.',
             'username.regex'    => 'Username hanya boleh berisi huruf, angka, titik, strip (-), atau underscore (_).',
             'username.unique'   => 'Username sudah digunakan akun lain.',
+            ...PasswordRules::messages(),
             'password.required' => 'Password wajib diisi untuk akun baru.',
-            'password.min'      => 'Password minimal 6 karakter.',
             'role.in'           => 'Peran harus Admin, Editor, atau Read Only.',
         ]);
 
@@ -108,7 +109,7 @@ class UserController extends Controller
         $validated = $request->validate([
             'name'     => 'required|string|max:100',
             'username' => ['required', 'string', 'min:3', 'max:50', 'regex:/^[a-zA-Z0-9._-]+$/', "unique:users,username,{$id}"],
-            'password' => 'nullable|string|min:6',
+            'password' => PasswordRules::rules(required: false),
             'role'     => 'required|in:admin,editor,read_only',
         ], [
             'name.required'     => 'Nama lengkap wajib diisi.',
@@ -116,7 +117,7 @@ class UserController extends Controller
             'username.min'      => 'Username minimal 3 karakter.',
             'username.regex'    => 'Username hanya boleh berisi huruf, angka, titik, strip (-), atau underscore (_).',
             'username.unique'   => 'Username sudah digunakan akun lain.',
-            'password.min'      => 'Password baru minimal 6 karakter.',
+            ...PasswordRules::messages('password', 'Password baru'),
             'role.in'           => 'Peran harus Admin, Editor, atau Read Only.',
         ]);
 

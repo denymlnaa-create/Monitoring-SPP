@@ -143,8 +143,11 @@ class SppSyncService
      * @param  string  $action  spp_create | spp_update | spp_milestone | spp_delete
      * @param  array|null  $oldRow  baris sebelum diubah (null untuk tambah)
      * @param  array|null  $newRow  baris setelah diubah, dibaca ulang dari sheet (null untuk hapus)
+     * @param  array|null  $rowsAfter  semua baris sheet setelah ditulis. Dipakai untuk berkas yang diubah lewat
+     *                                 nomor baris (dobel / tanpa kunci): salinan kunci lama & baru disamakan dengan
+     *                                 isi sheet, karena kunci lama bisa masih dipakai baris kembarannya.
      */
-    public function recordWebChange(string $year, string $action, string $noSpp, ?array $oldRow, ?array $newRow, string $description): void
+    public function recordWebChange(string $year, string $action, string $noSpp, ?array $oldRow, ?array $newRow, string $description, ?array $rowsAfter = null): void
     {
         try {
             $oldData = $oldRow ? $this->extractData($oldRow) : null;
@@ -162,7 +165,21 @@ class SppSyncService
                 $newValues = $newData ? $this->nonEmpty($newData) : null;
             }
 
-            DB::transaction(function () use ($year, $oldData, $newData, $newRow) {
+            DB::transaction(function () use ($year, $oldData, $newData, $newRow, $rowsAfter) {
+                if ($rowsAfter !== null) {
+                    $indexed = $this->indexRowsByKey($rowsAfter);
+                    $keys = array_filter([$oldData ? SppKey::of($oldData) : '', $newData ? SppKey::of($newData) : '']);
+                    foreach (array_unique(array_map(fn ($k) => SppRecord::keyOf($k), $keys)) as $key) {
+                        if (isset($indexed[$key])) {
+                            $this->upsertRecord($year, $indexed[$key]);
+                        } else {
+                            SppRecord::where('tahun', $year)->where('no_spp_key', $key)->delete();
+                        }
+                    }
+
+                    return;
+                }
+
                 // Hapus salinan lama bila berkas dihapus atau kuncinya (NO SPP / BA) berubah
                 if ($oldData && (! $newData || SppRecord::keyOf(SppKey::of($oldData)) !== SppRecord::keyOf(SppKey::of($newData)))) {
                     SppRecord::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf(SppKey::of($oldData)))->delete();
@@ -374,7 +391,8 @@ class SppSyncService
             }
         }
 
-        return null;
+        // Berkas yang tercatat pasti sudah masuk: tanpa tanggal tahap = tahap 1
+        return 'tahap_1';
     }
 
     /** @var array<string, int|null> */

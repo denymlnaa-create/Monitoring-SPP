@@ -8,6 +8,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 
 class AuthController extends Controller
@@ -65,16 +67,28 @@ class AuthController extends Controller
             'captcha_answer.integer'  => 'Jawaban CAPTCHA harus berupa angka.',
         ]);
 
+        $loginInput = trim($credentials['username']);
+        $password = $credentials['password'];
+
+        // Batasi tebakan password: per username+IP, dan per IP (menebak banyak username sekaligus)
+        $throttleKeys = [
+            'login:'.mb_strtolower($loginInput).'|'.$request->ip() => self::MAX_ATTEMPTS_PER_USER,
+            'login-ip:'.$request->ip() => self::MAX_ATTEMPTS_PER_IP,
+        ];
+        foreach ($throttleKeys as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                return $this->lockedResponse($request, $key);
+            }
+        }
+
         if (!$this->captcha->verify($request, (int) $credentials['captcha_answer'])) {
+            $this->hitThrottle($throttleKeys);
             $this->captcha->generateQuestion($request);
 
             return back()
                 ->withErrors(['captcha_answer' => 'Jawaban CAPTCHA tidak sesuai. Silakan coba lagi.'])
                 ->onlyInput('username');
         }
-
-        $loginInput = trim($credentials['username']);
-        $password = $credentials['password'];
 
         // Coba cocokkan username terlebih dahulu, atau email bila user menginput email
         $authenticated = Auth::attempt(['username' => $loginInput, 'password' => $password]);
@@ -83,6 +97,7 @@ class AuthController extends Controller
         }
 
         if (!$authenticated) {
+            $this->hitThrottle($throttleKeys);
             $this->activityLogger->log('login_failed', "Percobaan login gagal dengan username '{$loginInput}'.", [
                 'subject_type' => 'auth',
                 'subject_key'  => $loginInput,
@@ -96,6 +111,7 @@ class AuthController extends Controller
                 ->onlyInput('username');
         }
 
+        RateLimiter::clear(array_key_first($throttleKeys));
         $this->captcha->clear($request);
         $request->session()->regenerate();
 
@@ -105,6 +121,43 @@ class AuthController extends Controller
         ]);
 
         return redirect()->intended('/');
+    }
+
+    /** Gagal login (password / CAPTCHA salah) per username+IP sebelum dikunci sementara. */
+    public const MAX_ATTEMPTS_PER_USER = 5;
+
+    /** Gagal login per IP (semua username) sebelum dikunci sementara. */
+    public const MAX_ATTEMPTS_PER_IP = 20;
+
+    /** Lama kunci sementara, detik. */
+    public const LOCK_SECONDS = 60;
+
+    protected function hitThrottle(array $throttleKeys): void
+    {
+        foreach (array_keys($throttleKeys) as $key) {
+            RateLimiter::hit($key, self::LOCK_SECONDS);
+        }
+    }
+
+    protected function lockedResponse(Request $request, string $key): RedirectResponse
+    {
+        $seconds = max(1, RateLimiter::availableIn($key));
+        $this->captcha->generateQuestion($request);
+
+        // Dicatat sekali per masa kunci, supaya riwayat tidak banjir saat ada serangan
+        if (Cache::add("login-locked-logged:{$key}", true, $seconds)) {
+            $username = mb_substr(trim((string) $request->input('username')), 0, 100);
+            $this->activityLogger->log('login_locked', "Login dikunci sementara {$seconds} detik karena terlalu banyak percobaan gagal (username '{$username}').", [
+                'subject_type' => 'auth',
+                'subject_key'  => $username,
+                'user'         => null,
+                'user_name'    => $username,
+            ]);
+        }
+
+        return back()
+            ->withErrors(['username' => "Terlalu banyak percobaan login yang gagal. Coba lagi dalam {$seconds} detik."])
+            ->onlyInput('username');
     }
 
     /**

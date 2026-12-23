@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\SppRecord;
+use App\Services\GoogleSheetsService;
 
 /**
  * Kunci (pengenal) satu berkas SPP.
@@ -82,6 +83,44 @@ class SppKey
         }
 
         return $param;
+    }
+
+    /**
+     * Sidik jari isi 36 kolom satu baris. Berkas tanpa kunci unik (tanpa NO SPP/BA, atau nomornya dobel)
+     * diubah lewat nomor barisnya; sidik jari memastikan baris itu belum bergeser atau diubah orang lain.
+     */
+    public static function sidik(array $row): string
+    {
+        $values = [];
+        foreach (GoogleSheetsService::FIELD_KEYS as $field) {
+            $values[] = self::clean($row[$field] ?? '');
+        }
+
+        return substr(hash('sha256', (string) json_encode($values, JSON_UNESCAPED_UNICODE)), 0, 20);
+    }
+
+    /**
+     * NO SPP untuk dibandingkan saat mencegah nomor dobel: tanpa spasi, huruf kecil, tanpa nol di depan.
+     * "02088 T", "02088t" dan "2088T" dianggap nomor yang sama.
+     */
+    public static function normalNoSpp(mixed $value): string
+    {
+        $s = is_scalar($value) ? mb_strtolower((string) preg_replace('/\s+/u', '', (string) $value), 'UTF-8') : '';
+        $t = ltrim($s, '0');
+
+        return $t === '' && $s !== '' ? '0' : $t;
+    }
+
+    /** Bagian angka NO SPP ("01921T" → "1921"), untuk peringatan nomor yang mirip. Kosong bila bukan pola angka+huruf. */
+    public static function angkaNoSpp(mixed $value): string
+    {
+        return preg_match('/^(\d+)[a-z]*$/u', self::normalNoSpp($value), $m) ? $m[1] : '';
+    }
+
+    /** Nomor kontrak untuk dibandingkan: tanpa spasi, huruf besar. */
+    public static function normalKontrak(mixed $value): string
+    {
+        return is_scalar($value) ? mb_strtoupper((string) preg_replace('/\s+/u', '', (string) $value), 'UTF-8') : '';
     }
 
     private static function clean(mixed $value): string

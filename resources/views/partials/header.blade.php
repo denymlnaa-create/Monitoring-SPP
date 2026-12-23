@@ -116,6 +116,9 @@
                                 <i class="fa-solid fa-users-gear"></i>
                             </button>
                         @endif
+                        <button type="button" onclick="openModalPassword()" id="nav-password-btn" title="Ganti password" class="w-8 h-8 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-slate-500 hover:text-[#0e5935] flex items-center justify-center text-xs transition">
+                            <i class="fa-solid fa-key"></i>
+                        </button>
                         <form method="POST" action="{{ route('logout') }}">
                             @csrf
                             <button type="submit" title="Keluar dari akun" class="w-8 h-8 rounded-xl border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 flex items-center justify-center text-xs transition">
@@ -130,3 +133,7 @@
         </div>
     </div>
 </header>
+
+@auth
+    @include('partials.modal-ganti-password')
+@endauth

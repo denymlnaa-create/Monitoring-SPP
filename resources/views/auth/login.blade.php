@@ -6,16 +6,9 @@
     <title>Masuk - Monitoring SPP & SP2D Alsintan Prapanen</title>
     <link rel="icon" type="image/png" href="{{ asset('logo-kementan.png') }}?v={{ filemtime(public_path('logo-kementan.png')) }}">
 
-    <!-- Google Fonts: Plus Jakarta Sans -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-
-    <!-- Font Awesome 6 -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    {{-- Aset lokal (tanpa CDN), sama dengan partials/head-assets.blade.php; Tailwind dimuat di akhir <head> --}}
+    <link rel="preload" href="{{ asset('vendor/plus-jakarta-sans/plus-jakarta-sans-latin-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ asset('vendor/fontawesome/css/all.min.css') }}?v={{ filemtime(public_path('vendor/fontawesome/css/all.min.css')) }}">
 
     <style>
         body { font-family: 'Plus Jakarta Sans', sans-serif; }
@@ -47,6 +40,8 @@
             #login-panel, #login-backdrop { transition: none !important; }
         }
     </style>
+
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">
 </head>
 <body class="min-h-screen bg-[#062817] text-white antialiased overflow-x-hidden {{ $errors->any() ? 'panel-open overflow-hidden' : '' }}">
 

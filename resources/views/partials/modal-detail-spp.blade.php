@@ -24,11 +24,11 @@
         <!-- Isi Modal (Scrollable) -->
         <div class="p-5 sm:p-6 overflow-y-auto modal-scroll space-y-6 text-xs">
 
-            <!-- Peringatan berkas dobel di spreadsheet -->
+            <!-- Peringatan berkas dobel / belum punya nomor pengenal di spreadsheet -->
             <div id="detail-dobel-box" class="hidden p-3.5 rounded-xl border border-rose-300 bg-rose-50">
                 <div class="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-rose-700">
                     <i class="fa-solid fa-clone"></i>
-                    <span>Berkas dobel</span>
+                    <span id="detail-dobel-judul">Berkas dobel</span>
                 </div>
                 <p class="mt-1.5 text-slate-800 leading-relaxed" id="detail-dobel-text"></p>
             </div>

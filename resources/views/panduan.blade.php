@@ -1,10 +1,8 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-    @include('partials.head-assets', [
-        'pageTitle' => 'Panduan Penggunaan - Monitoring SPP & SP2D Ditjen PSP',
-        'includeChartJs' => false,
-    ])
+    {{-- Di-push sebelum head-assets, supaya Tailwind tetap dimuat paling akhir --}}
+    @push('gaya-halaman')
     <style>
         .panduan h2 { scroll-margin-top: 90px; }
         .panduan h3 { scroll-margin-top: 90px; }
@@ -44,6 +42,11 @@
         .mode-pdf section { padding: 14px 16px !important; box-shadow: none !important; }
         #pdf-tirai { position: fixed; inset: 0; z-index: 9999; background: rgba(248, 250, 252, 0.97); display: flex; align-items: center; justify-content: center; }
     </style>
+    @endpush
+    @include('partials.head-assets', [
+        'pageTitle' => 'Panduan Penggunaan - Monitoring SPP & SP2D Ditjen PSP',
+        'includeChartJs' => false,
+    ])
 </head>
 <body class="min-h-screen text-slate-800 antialiased flex flex-col bg-[#f8fafc]">
 
@@ -218,7 +221,13 @@
                     </ol>
                     <div class="kotak mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
                         <b>Lupa password atau akun belum ada?</b> Hubungi admin aplikasi. Demi keamanan, jangan meminjamkan akun kepada orang lain: semua perubahan tercatat atas nama akun yang dipakai.
+                        Setelah 5 kali salah password atau CAPTCHA, login dikunci sementara selama 1 menit.
                     </div>
+                    <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">Ganti password</h3>
+                    <p class="text-sm text-slate-600">
+                        Klik ikon <i class="fa-solid fa-key text-xs"></i> di pojok kanan atas, isi password lama, lalu password baru dua kali.
+                        Password baru minimal 8 karakter dan berisi huruf serta angka. Segera ganti password yang diberikan admin saat pertama kali masuk.
+                    </p>
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">Keluar</h3>
                     <p class="text-sm text-slate-600">
                         Klik ikon <i class="fa-solid fa-right-from-bracket text-xs"></i> di pojok kanan atas. Biasakan keluar bila memakai komputer bersama.
@@ -409,9 +418,9 @@
                     @include('partials.panduan-judul', ['no' => 11, 'judul' => 'Kelola akun pengguna', 'k' => 'admin', 'badge' => $badge])
                     <ol class="langkah space-y-2 text-sm text-slate-600">
                         <li>Di dashboard, klik ikon <i class="fa-solid fa-users-gear text-xs"></i> <b>Kelola Akun Pengguna</b> di pojok kanan atas.</li>
-                        <li>Untuk akun baru: isi <b>Nama Lengkap</b>, <b>Username</b>, pilih <b>Hak Akses</b> (Read Only, Editor, atau Admin), isi <b>Password</b>, lalu <b>Simpan Akun</b>.</li>
+                        <li>Untuk akun baru: isi <b>Nama Lengkap</b>, <b>Username</b>, pilih <b>Hak Akses</b> (Read Only, Editor, atau Admin), isi <b>Password</b> (minimal 8 karakter, berisi huruf dan angka), lalu <b>Simpan Akun</b>.</li>
                         <li>Untuk mengubah peran atau mengatur ulang password: klik tombol ubah pada daftar akun, ubah isiannya, lalu simpan. Kosongkan password bila tidak ingin mengubahnya.</li>
-                        <li>Sampaikan username dan password kepada pengguna secara pribadi, bukan di grup.</li>
+                        <li>Sampaikan username dan password kepada pengguna secara pribadi, bukan di grup, dan minta pengguna segera menggantinya lewat ikon <i class="fa-solid fa-key text-xs"></i>.</li>
                     </ol>
                     <ul class="mt-3 text-sm text-slate-600 list-disc pl-5 space-y-1">
                         <li>Buat <b>satu akun untuk satu orang</b>, supaya riwayat aktivitas jelas.</li>
@@ -481,9 +490,9 @@
             if (window.html2pdf) return Promise.resolve();
             return new Promise((resolve, reject) => {
                 const s = document.createElement('script');
-                s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+                s.src = @json(asset('vendor/html2pdf/html2pdf.bundle.min.js').'?v='.filemtime(public_path('vendor/html2pdf/html2pdf.bundle.min.js')));
                 s.onload = resolve;
-                s.onerror = () => reject(new Error('Pustaka PDF gagal dimuat. Periksa koneksi internet.'));
+                s.onerror = () => reject(new Error('Pustaka PDF gagal dimuat. Muat ulang halaman lalu coba lagi.'));
                 document.head.appendChild(s);
             });
         }

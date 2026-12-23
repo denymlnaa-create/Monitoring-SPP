@@ -207,7 +207,7 @@ class ValidasiBerkasTest extends TestCase
         $this->actingAs($editor)->postJson('/api/spp', $this->payload('A1'))->assertCreated();
         $this->assertSame('2026-12-21', $rows['A1']['tgl_masuk_berkas']);
 
-        $this->actingAs($editor)->postJson('/api/spp', $this->payload('A2', ['tgl_masuk_berkas' => '2026-12-01']))->assertCreated();
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload('A2', ['nomor_kontrak' => 'K-2', 'tgl_masuk_berkas' => '2026-12-01']))->assertCreated();
         $this->assertSame('2026-12-01', $rows['A2']['tgl_masuk_berkas']);
     }
 

@@ -80,25 +80,28 @@ class SPPController extends Controller
     }
 
     /**
-     * Pesan bila kunci berkas $key sudah dipakai berkas lain (selain berkas $ignoreKey).
-     * Kunci NO SPP: tidak boleh ada NO SPP sama. Kunci BA: nomor BA itu tidak boleh dipakai berkas lain.
+     * Pesan bila kunci berkas $key sudah dipakai berkas lain (selain berkas $ignoreKey, atau baris $ignoreBaris).
+     * Kunci NO SPP: tidak boleh ada NO SPP sama; spasi, huruf besar/kecil dan nol di depan diabaikan
+     * ("02088 T" = "2088t"). Kunci BA: nomor BA itu tidak boleh dipakai berkas lain.
      */
-    protected function keyConflict(string $year, string $key, ?string $ignoreKey = null, ?array $rows = null): ?string
+    protected function keyConflict(string $year, string $key, array $rows, ?string $ignoreKey = null, ?int $ignoreBaris = null): ?string
     {
         $ba = SppKey::baPart($key);
-        if ($ba === null && $rows === null) {
-            return $this->sheetsService->findRowIndexByNoSpp($year, $key) !== null
-                ? "NO SPP/SPM '{$key}' sudah terdaftar pada tahun {$year}. Gunakan nomor lain."
-                : null;
-        }
 
-        foreach ($rows ?? $this->sheetsService->getAllRows($year) as $row) {
+        foreach ($rows as $row) {
             if ($ignoreKey !== null && SppKey::matches($row, $ignoreKey)) {
                 continue;
             }
+            if ($ignoreBaris !== null && (int) ($row['_row_index'] ?? 0) === $ignoreBaris) {
+                continue;
+            }
             if ($ba === null) {
-                if (SppRecord::keyOf(trim((string) ($row['no_spp'] ?? ''))) === SppRecord::keyOf($key)) {
-                    return "NO SPP/SPM '{$key}' sudah dipakai berkas lain pada tahun {$year}. Gunakan nomor lain.";
+                $lain = trim((string) ($row['no_spp'] ?? ''));
+                if ($lain !== '' && SppKey::normalNoSpp($lain) === SppKey::normalNoSpp($key)) {
+                    $tertulis = SppRecord::keyOf($lain) === SppRecord::keyOf($key) ? '' : " (tertulis '{$lain}')";
+
+                    return "NO SPP/SPM '{$key}' sudah dipakai berkas lain pada tahun {$year}{$tertulis} di baris "
+                        .(int) ($row['_row_index'] ?? 0).'. Gunakan nomor lain.';
                 }
             } elseif (SppKey::normalizeBa($row[$ba[0]] ?? '') === SppKey::normalizeBa($ba[1])) {
                 $label = SppKey::BA_FIELDS[$ba[0]];
@@ -152,17 +155,144 @@ class SPPController extends Controller
     }
 
     /**
-     * Berkas dobel tidak boleh diubah/dihapus dari web: yang kena selalu baris pertama,
-     * sehingga bisa salah baris. Staf perlu merapikan dulu di spreadsheet.
+     * Berkas dobel tidak boleh diubah/dihapus lewat kuncinya saja: kunci itu cocok dengan lebih dari satu baris.
+     * Halaman web mengirim nomor baris + sidik jari untuk berkas seperti ini (lihat resolveBerkas).
      */
     protected function dobelResponse(string $key, array $baris): JsonResponse
     {
         $daftar = implode(', ', array_slice($baris, 0, -1)) . ' dan ' . end($baris);
         $msg = "Berkas '{$key}' tercatat dobel di spreadsheet (baris {$daftar}). "
-            . 'Supaya tidak salah mengubah baris, berkas ini belum bisa diubah atau dihapus dari web. '
-            . 'Rapikan dulu di spreadsheet: hapus baris yang dobel atau perbaiki nomornya.';
+            . 'Muat ulang halaman, lalu buka berkas dari barisnya di tabel supaya baris yang diubah tepat.';
 
         return response()->json(['success' => false, 'dobel' => true, 'message' => $msg], 409);
+    }
+
+    /**
+     * Nomor baris + sidik jari yang dikirim halaman web untuk berkas tanpa kunci unik.
+     *
+     * @return array{0: int, 1: string}|null
+     */
+    protected function barisTarget(Request $request): ?array
+    {
+        $baris = filter_var($request->input('baris'), FILTER_VALIDATE_INT);
+        $sidik = trim((string) $request->input('sidik', ''));
+
+        return $baris !== false && $baris >= 2 && $sidik !== '' ? [$baris, $sidik] : null;
+    }
+
+    protected function rowAtIndex(array $rows, int $baris): ?array
+    {
+        foreach ($rows as $row) {
+            if ((int) ($row['_row_index'] ?? 0) === $baris) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Berkas yang dituju sebuah perubahan.
+     * - Dengan nomor baris + sidik jari (berkas tanpa NO SPP/BA, atau nomornya dobel): baris itu, asal isinya
+     *   masih sama dengan saat halaman dimuat. Kalau sudah bergeser/berubah, ditolak.
+     * - Tanpa itu: lewat kuncinya, dan ditolak bila kuncinya dobel.
+     *
+     * @return array{row: array, key: string, label: string, baris: ?int, sidik: ?string, dobel: bool}|JsonResponse
+     */
+    protected function resolveBerkas(Request $request, array $allRows, string $key): array|JsonResponse
+    {
+        if ($target = $this->barisTarget($request)) {
+            [$baris, $sidik] = $target;
+            $row = $this->rowAtIndex($allRows, $baris);
+            if ($row === null || SppKey::sidik($row) !== $sidik) {
+                return response()->json([
+                    'success' => false,
+                    'baris_berubah' => true,
+                    'message' => GoogleSheetsService::PESAN_BARIS_BERUBAH,
+                ], 409);
+            }
+            $key = SppKey::of($row);
+
+            return [
+                'row' => $row,
+                'key' => $key,
+                'label' => $key !== '' ? $key : "baris {$baris}",
+                'baris' => $baris,
+                'sidik' => $sidik,
+                'dobel' => $key !== '' && count($this->barisDenganKunci($allRows, $key)) > 1,
+            ];
+        }
+
+        $row = $this->syncService->findRow($allRows, $key);
+        if ($row === null) {
+            return $this->berkasHilangResponse($key);
+        }
+        if (count($baris = $this->barisDenganKunci($allRows, $key)) > 1) {
+            return $this->dobelResponse($key, $baris);
+        }
+
+        return [
+            'row' => $row,
+            'key' => $key,
+            'label' => $key,
+            'baris' => isset($row['_row_index']) ? (int) $row['_row_index'] : null,
+            'sidik' => null,
+            'dobel' => false,
+        ];
+    }
+
+    /**
+     * Baris sesudah ditulis untuk dicatat di riwayat: [baris berkas, semua baris sheet].
+     * Berkas lewat nomor baris dibaca dari nomor barisnya (kuncinya bisa kosong atau dobel).
+     *
+     * @return array{0: ?array, 1: ?array}
+     */
+    protected function sesudahDitulis(string $year, array $berkas, string $newKey, bool $dihapus = false): array
+    {
+        if ($berkas['sidik'] === null) {
+            return [$dihapus ? null : $this->rereadRow($year, $newKey), null];
+        }
+
+        try {
+            $rows = $this->sheetsService->getAllRows($year);
+        } catch (Throwable $e) {
+            Log::warning("Gagal membaca ulang {$berkas['label']} setelah disimpan: " . $e->getMessage());
+
+            return [null, null];
+        }
+
+        return [$dihapus ? null : $this->rowAtIndex($rows, (int) $berkas['baris']), $rows];
+    }
+
+    /**
+     * Peringatan (tidak memblokir) saat menambah berkas yang mirip berkas lain:
+     * NO SPP dengan angka sama tapi akhiran beda ("1921" vs "01921T"), atau kontrak + nilai tagihan sama.
+     *
+     * @return list<string>
+     */
+    protected function peringatanDuplikat(array $data, array $rows): array
+    {
+        $angka = SppKey::angkaNoSpp($data['no_spp'] ?? '');
+        $kontrak = SppKey::normalKontrak($data['nomor_kontrak'] ?? '');
+        $tagihan = $this->parseCurrency($data['nilai_tagihan'] ?? '');
+
+        $hasil = [];
+        foreach ($rows as $row) {
+            $baris = (int) ($row['_row_index'] ?? 0);
+            $noLain = trim((string) ($row['no_spp'] ?? ''));
+            $supplier = trim((string) ($row['nama_supplier'] ?? '')) ?: 'tanpa nama PT';
+
+            if ($angka !== '' && $noLain !== '' && SppKey::angkaNoSpp($noLain) === $angka) {
+                $hasil[] = "NO SPP mirip dengan '{$noLain}' di baris {$baris} ({$supplier}).";
+            } elseif ($kontrak !== ''
+                && SppKey::normalKontrak($row['nomor_kontrak'] ?? '') === $kontrak
+                && $this->parseCurrency($row['nilai_tagihan'] ?? '') === $tagihan) {
+                $hasil[] = 'Kontrak ' . trim((string) $row['nomor_kontrak']) . " sudah punya berkas dengan nilai tagihan sama di baris {$baris} "
+                    . '(NO SPP ' . ($noLain !== '' ? $noLain : 'kosong') . ').';
+            }
+        }
+
+        return array_slice($hasil, 0, 5);
     }
 
     protected function rereadRow(string $year, string $noSpp): ?array
@@ -175,30 +305,10 @@ class SPPController extends Controller
         }
     }
 
+    /** Contoh: "Rp1.666.666.666,00" atau "1.500". Satu aturan untuk seluruh aplikasi, lihat GoogleSheetsService. */
     protected function parseCurrency(mixed $value): float
     {
-        if (is_numeric($value)) {
-            return (float) $value;
-        }
-
-        if (empty($value) || !is_string($value)) {
-            return 0.0;
-        }
-
-        // Contoh: "Rp1.666.666.666,00" atau "1.666.666.666,00"
-        $val = trim($value);
-        $val = str_ireplace(['rp', 'rp.', ' '], '', $val);
-
-        // Jika ada koma desimal di akhir seperti ",00"
-        if (str_contains($val, ',')) {
-            $parts = explode(',', $val);
-            $integerPart = preg_replace('/[^0-9]/', '', $parts[0] ?? '0');
-            $decimalPart = preg_replace('/[^0-9]/', '', $parts[1] ?? '0');
-            return (float) ($integerPart . '.' . substr($decimalPart, 0, 2));
-        }
-
-        // Hanya digit
-        return (float) preg_replace('/[^0-9]/', '', $val);
+        return $this->sheetsService->parseCurrency($value);
     }
 
     /**
@@ -230,7 +340,9 @@ class SPPController extends Controller
             }
         }
 
-        return null;
+        // Berkas yang tercatat pasti sudah masuk: yang masih diproses tanpa tanggal tahap apa pun
+        // (biasanya diisi langsung di spreadsheet) dihitung di tahap 1. Sheet tidak diubah.
+        return 'tahap_1';
     }
 
     /** Kolom tanggal tiap tahap, urut dari tahap tertinggi. */
@@ -318,6 +430,7 @@ class SPPController extends Controller
 
             foreach ($rows as $rowIdx => $row) {
                 $rows[$rowIdx]['_key'] = SppKey::of($row);
+                $rows[$rowIdx]['_sidik'] = SppKey::sidik($row);
                 $catatan = $catatanMap->get(SppRecord::keyOf($rows[$rowIdx]['_key']));
                 $rows[$rowIdx]['_catatan'] = $catatan?->catatan;
                 $rows[$rowIdx]['_catatan_oleh'] = $catatan?->user_name;
@@ -490,10 +603,7 @@ class SPPController extends Controller
         } catch (YearSheetNotFoundException $e) {
             return $e->render();
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal mengambil data SPP: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal mengambil data SPP', $e);
         }
     }
 
@@ -525,10 +635,7 @@ class SPPController extends Controller
         } catch (YearSheetNotFoundException $e) {
             return $e->render();
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal mengambil detail SPP: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal mengambil detail SPP', $e);
         }
     }
 
@@ -544,7 +651,8 @@ class SPPController extends Controller
         $noSpp = SppKey::of($request->all());
 
         try {
-            if ($conflict = $this->keyConflict($year, $noSpp)) {
+            $rows = $this->sheetsService->getAllRows($year);
+            if ($conflict = $this->keyConflict($year, $noSpp, $rows)) {
                 return $this->keyConflictResponse($conflict, $noSpp);
             }
 
@@ -554,6 +662,16 @@ class SPPController extends Controller
 
             if ($errors = SppRules::crossFieldErrors($request->all())) {
                 return SppRules::response($errors);
+            }
+
+            // Mirip berkas lain: tanya dulu. Pengguna bisa tetap menyimpan (mis. termin dengan nilai sama).
+            if (!$request->boolean('abaikan_peringatan') && ($peringatan = $this->peringatanDuplikat($request->all(), $rows))) {
+                return response()->json([
+                    'success' => false,
+                    'perlu_konfirmasi' => true,
+                    'peringatan' => $peringatan,
+                    'message' => 'Berkas ini mirip dengan berkas yang sudah ada di spreadsheet.',
+                ], 409);
             }
 
             $data = $request->all();
@@ -579,10 +697,7 @@ class SPPController extends Controller
         } catch (YearSheetNotFoundException $e) {
             return $e->render();
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal menambah data SPP: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal menambah data SPP', $e);
         }
     }
 
@@ -600,13 +715,13 @@ class SPPController extends Controller
             $data = $request->all();
             // Sinkron dulu agar edit langsung di spreadsheet sebelumnya tercatat terpisah
             $allRows = $this->syncService->fetchAndSync($year);
-            $oldRow = $this->syncService->findRow($allRows, $no_spp);
-            if ($oldRow === null) {
-                return $this->berkasHilangResponse($no_spp);
+            $berkas = $this->resolveBerkas($request, $allRows, $no_spp);
+            if ($berkas instanceof JsonResponse) {
+                return $berkas;
             }
-            if (count($baris = $this->barisDenganKunci($allRows, $no_spp)) > 1) {
-                return $this->dobelResponse($no_spp, $baris);
-            }
+            $oldRow = $berkas['row'];
+            $no_spp = $berkas['key'];
+            $lewatBaris = $berkas['sidik'] !== null;
 
             // Kunci setelah disimpan (mis. berkas BAP yang kini diberi NO SPP): harus ada & tidak dobel
             $newNoSpp = SppKey::of(array_merge($oldRow, array_intersect_key($data, array_flip(GoogleSheetsService::FIELD_KEYS))));
@@ -616,11 +731,15 @@ class SPPController extends Controller
                 return response()->json(['success' => false, 'message' => $msg, 'errors' => ['no_spp' => [$msg]]], 422);
             }
             if (SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp)
-                && ($conflict = $this->keyConflict($year, $newNoSpp, $no_spp, $allRows))) {
+                && ($conflict = $this->keyConflict(
+                    $year, $newNoSpp, $allRows,
+                    $lewatBaris ? null : $no_spp,
+                    $lewatBaris ? $berkas['baris'] : null
+                ))) {
                 return $this->keyConflictResponse($conflict, $newNoSpp);
             }
 
-            $existingCatatan = SppCatatan::findFor($year, $no_spp);
+            $existingCatatan = $no_spp !== '' ? SppCatatan::findFor($year, $no_spp) : null;
             if ($this->ditolakTanpaCatatan($request, $existingCatatan?->catatan, $oldRow['ket'] ?? null)) {
                 return $this->ditolakResponse();
             }
@@ -632,32 +751,32 @@ class SPPController extends Controller
                 return SppRules::response($errors);
             }
 
-            $this->sheetsService->updateRowByNoSpp($year, $no_spp, $data, isset($oldRow['_row_index']) ? (int) $oldRow['_row_index'] : null);
+            $this->sheetsService->updateRowByNoSpp($year, $no_spp, $data, $berkas['baris'], $berkas['sidik']);
 
-            // Kunci berkas berubah lewat web (NO SPP diganti / baru diisi): catatan ikut pindah
-            if ($existingCatatan && SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp)) {
+            // Kunci berkas berubah lewat web (NO SPP diganti / baru diisi): catatan ikut pindah.
+            // Berkas dobel tidak: catatannya tetap milik baris kembaran yang masih memakai nomor lama.
+            if ($existingCatatan && !$berkas['dobel'] && SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp)) {
                 SppCatatan::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf($newNoSpp))->delete();
                 $existingCatatan->update(['no_spp' => mb_substr($newNoSpp, 0, 191), 'no_spp_key' => SppRecord::keyOf($newNoSpp)]);
             }
             if ($request->has('catatan')) {
                 $this->saveCatatan($year, $newNoSpp, $request->input('catatan'));
             }
+            [$newRow, $rowsAfter] = $this->sesudahDitulis($year, $berkas, $newNoSpp);
             $this->syncService->recordWebChange(
-                $year, 'spp_update', $no_spp, $oldRow, $this->rereadRow($year, $newNoSpp),
-                "Mengubah berkas SPP '{$newNoSpp}'"
+                $year, 'spp_update', $berkas['label'], $oldRow, $newRow,
+                $no_spp === '' ? "Mengubah berkas SPP di {$berkas['label']} (kini '{$newNoSpp}')" : "Mengubah berkas SPP '{$newNoSpp}'",
+                $rowsAfter
             );
 
             return response()->json([
                 'success' => true,
-                'message' => "Berkas SPP '{$no_spp}' berhasil diperbarui.",
+                'message' => "Berkas SPP '{$berkas['label']}' berhasil diperbarui.",
             ]);
         } catch (YearSheetNotFoundException $e) {
             return $e->render();
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal memperbarui SPP: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal memperbarui SPP', $e);
         }
     }
 
@@ -668,7 +787,10 @@ class SPPController extends Controller
     public function updateMilestone(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'no_spp'      => 'required|string',
+            // Berkas tanpa kunci unik dikirim lewat nomor baris + sidik jari, tanpa no_spp
+            'no_spp'      => 'nullable|string|required_without:baris',
+            'baris'       => 'nullable|integer|min:2',
+            'sidik'       => 'nullable|string|required_with:baris',
             'stage'       => 'required|string|in:tgl_masuk_berkas,cek_kelengkapan,buat_spp,ktu_ttd_ppk,berkas_kembali,otp_ppk,ke_spm,sp2d',
             'date'        => 'nullable|string',
             'is_sp2d'     => 'nullable|boolean',
@@ -684,7 +806,7 @@ class SPPController extends Controller
         ]);
 
         $year = (string) ($request->input('year') ?? '2026');
-        $noSpp = (string) $request->input('no_spp');
+        $noSpp = (string) ($request->input('no_spp') ?? '');
         $stage = (string) $request->input('stage');
         $date = (string) ($request->input('date') ?? '');
         $isSP2D = (bool) $request->input('is_sp2d', false);
@@ -697,38 +819,39 @@ class SPPController extends Controller
 
         try {
             $allRows = $this->syncService->fetchAndSync($year);
-            $oldRow = $this->syncService->findRow($allRows, $noSpp);
-            if ($oldRow === null) {
-                return $this->berkasHilangResponse($noSpp);
+            $berkas = $this->resolveBerkas($request, $allRows, $noSpp);
+            if ($berkas instanceof JsonResponse) {
+                return $berkas;
             }
-            if (count($baris = $this->barisDenganKunci($allRows, $noSpp)) > 1) {
-                return $this->dobelResponse($noSpp, $baris);
-            }
+            $oldRow = $berkas['row'];
+            $noSpp = $berkas['key'];
+            $label = $berkas['label'];
 
             if ($isSP2D) {
-                $effective = array_merge($oldRow ?? [], $extraSp2d, ['ket' => 'SP2D']);
+                $effective = array_merge($oldRow, $extraSp2d, ['ket' => 'SP2D']);
                 if ($errors = SppRules::crossFieldErrors($effective, ['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
                     return SppRules::response($errors);
                 }
             }
 
-            $this->sheetsService->updateMilestone($year, $noSpp, $stage, $date, $isSP2D, $extraSp2d, isset($oldRow['_row_index']) ? (int) $oldRow['_row_index'] : null);
+            $this->sheetsService->updateMilestone($year, $noSpp, $stage, $date, $isSP2D, $extraSp2d, $berkas['baris'], $berkas['sidik']);
 
             $stageLabel = $stage === 'sp2d' ? 'SP2D' : SppSyncService::fieldLabel($stage);
             $logDescription = match (true) {
-                $isSP2D      => "Menandai berkas SPP '{$noSpp}' SP2D Terbit",
-                $date === '' => "Membatalkan tahap {$stageLabel} berkas SPP '{$noSpp}'",
-                default      => "Menyelesaikan tahap {$stageLabel} berkas SPP '{$noSpp}'",
+                $isSP2D      => "Menandai berkas SPP '{$label}' SP2D Terbit",
+                $date === '' => "Membatalkan tahap {$stageLabel} berkas SPP '{$label}'",
+                default      => "Menyelesaikan tahap {$stageLabel} berkas SPP '{$label}'",
             };
+            [$newRow, $rowsAfter] = $this->sesudahDitulis($year, $berkas, $noSpp);
             $this->syncService->recordWebChange(
-                $year, 'spp_milestone', $noSpp, $oldRow, $this->rereadRow($year, $noSpp), $logDescription
+                $year, 'spp_milestone', $label, $oldRow, $newRow, $logDescription, $rowsAfter
             );
 
-            $message = "Tahapan berkas '{$noSpp}' berhasil diperbarui.";
+            $message = "Tahapan berkas '{$label}' berhasil diperbarui.";
             if ($isSP2D) {
-                $message = "Berkas '{$noSpp}' berhasil ditandai SP2D Terbit.";
+                $message = "Berkas '{$label}' berhasil ditandai SP2D Terbit.";
             } elseif ($date === '') {
-                $message = "Tahapan berkas '{$noSpp}' berhasil dibatalkan.";
+                $message = "Tahapan berkas '{$label}' berhasil dibatalkan.";
             }
 
             return response()->json([
@@ -738,10 +861,7 @@ class SPPController extends Controller
         } catch (YearSheetNotFoundException $e) {
             return $e->render();
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal memperbarui tahapan: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal memperbarui tahapan', $e);
         }
     }
 
@@ -756,33 +876,36 @@ class SPPController extends Controller
 
         try {
             $allRows = $this->syncService->fetchAndSync($year);
-            $oldRow = $this->syncService->findRow($allRows, $no_spp);
-            if ($oldRow === null) {
-                return $this->berkasHilangResponse($no_spp);
+            $berkas = $this->resolveBerkas($request, $allRows, $no_spp);
+            if ($berkas instanceof JsonResponse) {
+                return $berkas;
             }
-            if (count($baris = $this->barisDenganKunci($allRows, $no_spp)) > 1) {
-                return $this->dobelResponse($no_spp, $baris);
+            $oldRow = $berkas['row'];
+            $no_spp = $berkas['key'];
+
+            $this->sheetsService->deleteRowByNoSpp($year, $no_spp, $berkas['baris'], $berkas['sidik']);
+            // Catatan berkas dobel tetap disimpan: baris kembarannya masih memakai nomor yang sama
+            if ($no_spp !== '' && !$berkas['dobel']) {
+                SppCatatan::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf($no_spp))->delete();
             }
 
-            $this->sheetsService->deleteRowByNoSpp($year, $no_spp);
-            SppCatatan::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf($no_spp))->delete();
-
+            [, $rowsAfter] = $this->sesudahDitulis($year, $berkas, $no_spp, true);
             $this->syncService->recordWebChange(
-                $year, 'spp_delete', $no_spp, $oldRow, null,
-                "Menghapus berkas SPP '{$no_spp}'"
+                $year, 'spp_delete', $berkas['label'], $oldRow, null,
+                $no_spp === ''
+                    ? "Menghapus berkas SPP di {$berkas['label']} (" . (trim((string) ($oldRow['nama_supplier'] ?? '')) ?: 'tanpa nama PT') . ')'
+                    : "Menghapus berkas SPP '{$no_spp}'" . ($berkas['dobel'] ? " (baris {$berkas['baris']} dari nomor yang dobel)" : ''),
+                $rowsAfter
             );
 
             return response()->json([
                 'success' => true,
-                'message' => "Berkas SPP '{$no_spp}' berhasil dihapus dari sheet {$year}.",
+                'message' => "Berkas SPP '{$berkas['label']}' berhasil dihapus dari sheet {$year}.",
             ]);
         } catch (YearSheetNotFoundException $e) {
             return $e->render();
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal menghapus berkas SPP: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal menghapus berkas SPP', $e);
         }
     }
 }

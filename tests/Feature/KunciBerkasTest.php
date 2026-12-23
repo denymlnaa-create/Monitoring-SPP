@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ActivityLog;
 use App\Models\SppCatatan;
 use App\Models\SppRecord;
 use App\Models\User;
@@ -50,19 +51,21 @@ class KunciBerkasTest extends TestCase
 
             return true;
         });
-        $sheets->shouldReceive('updateRowByNoSpp')->andReturnUsing(function ($y, $key, $data) use (&$rows, $find) {
-            $i = $find($key);
+        // Lewat nomor baris (ada sidik jari): baris itu; selain itu dicari pakai kunci, seperti aslinya
+        $target = fn ($key, $hint, $sidik) => $sidik !== null ? $hint - 2 : $find($key);
+        $sheets->shouldReceive('updateRowByNoSpp')->andReturnUsing(function ($y, $key, $data, $hint = null, $sidik = null) use (&$rows, $target) {
+            $i = $target($key, $hint, $sidik);
             $rows[$i] = array_merge($rows[$i], array_intersect_key($data, array_flip(GoogleSheetsService::FIELD_KEYS)));
 
             return true;
         });
-        $sheets->shouldReceive('updateMilestone')->andReturnUsing(function ($y, $key, $stage, $date) use (&$rows, $find) {
-            $rows[$find($key)][$stage] = $date;
+        $sheets->shouldReceive('updateMilestone')->andReturnUsing(function ($y, $key, $stage, $date, $sp2d = false, $extra = [], $hint = null, $sidik = null) use (&$rows, $target) {
+            $rows[$target($key, $hint, $sidik)][$stage] = $date;
 
             return true;
         });
-        $sheets->shouldReceive('deleteRowByNoSpp')->andReturnUsing(function ($y, $key) use (&$rows, $find) {
-            unset($rows[$find($key)]);
+        $sheets->shouldReceive('deleteRowByNoSpp')->andReturnUsing(function ($y, $key, $hint = null, $sidik = null) use (&$rows, $target) {
+            unset($rows[$target($key, $hint, $sidik)]);
             $rows = array_values($rows);
 
             return true;
@@ -219,5 +222,129 @@ class KunciBerkasTest extends TestCase
 
         // Berkas yang tidak dobel tetap bisa diubah
         $this->actingAs($editor)->putJson('/api/spp/2000', ['year' => '2026', 'uraian' => 'ganti'])->assertOk();
+    }
+
+    /** Ambil [baris, sidik] baris ke-$i dari daftar yang dikirim ke halaman. */
+    protected function target(User $user, int $i): array
+    {
+        $row = $this->actingAs($user)->getJson('/api/spp?year=2026')->assertOk()->json("data.{$i}");
+
+        return ['baris' => $row['_row_index'], 'sidik' => $row['_sidik']];
+    }
+
+    public function test_berkas_dobel_diubah_dan_dihapus_lewat_nomor_baris(): void
+    {
+        $rows = [
+            $this->row(['no_spp' => '1747', 'nomor_kontrak' => 'K-A']),
+            $this->row(['no_spp' => '1747', 'nomor_kontrak' => 'K-B']),
+        ];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+        SppCatatan::create(['tahun' => '2026', 'no_spp' => '1747', 'no_spp_key' => '1747', 'catatan' => 'cek dobel']);
+
+        // Hanya baris kedua (baris 3) yang berubah
+        $this->actingAs($editor)->putJson('/api/spp/baris-3', ['year' => '2026', 'uraian' => 'ganti'] + $this->target($editor, 1))
+            ->assertOk();
+        $this->assertSame('', $rows[0]['uraian']);
+        $this->assertSame('ganti', $rows[1]['uraian']);
+
+        $this->actingAs($editor)->postJson('/api/spp/milestone', [
+            'year' => '2026', 'stage' => 'buat_spp', 'date' => '2026-12-23',
+        ] + $this->target($editor, 1))->assertOk();
+        $this->assertSame('2026-12-23', $rows[1]['buat_spp']);
+        $this->assertSame('', $rows[0]['buat_spp']);
+
+        // Hapus baris kedua: baris pertama & catatannya tetap, dan tidak tercatat sebagai "ditambahkan di spreadsheet"
+        $t = $this->target($editor, 1);
+        $this->actingAs($editor)->deleteJson("/api/spp/baris-3?year=2026&baris={$t['baris']}&sidik={$t['sidik']}")->assertOk();
+        $this->assertCount(1, $rows);
+        $this->assertSame('K-A', $rows[0]['nomor_kontrak']);
+        $this->assertSame('cek dobel', SppCatatan::findFor('2026', '1747')?->catatan);
+
+        $this->actingAs($editor)->getJson('/api/spp?year=2026')->assertOk()->assertJsonPath('metrics.dobel', []);
+        $this->assertSame(0, ActivityLog::whereIn('action', ['sheet_create', 'sheet_update', 'sheet_delete'])->count());
+        $this->assertSame('K-A', SppRecord::where('tahun', '2026')->sole()->nomor_kontrak);
+    }
+
+    public function test_berkas_tanpa_nomor_bisa_dibuka_dan_dilengkapi_lewat_nomor_baris(): void
+    {
+        $rows = [$this->row(['nomor_kontrak' => 'EP-01'])];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+
+        $this->actingAs($editor)->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('data.0._key', '')
+            ->assertJsonPath('data.0._sidik', SppKey::sidik($rows[0]));
+
+        // Tetap harus diberi nomor pengenal
+        $this->actingAs($editor)->putJson('/api/spp/baris-2', ['year' => '2026', 'uraian' => 'x'] + $this->target($editor, 0))
+            ->assertStatus(422)->assertJsonValidationErrors('no_spp');
+
+        $this->actingAs($editor)->putJson('/api/spp/baris-2', ['year' => '2026', 'no_spp' => '02300t'] + $this->target($editor, 0))
+            ->assertOk();
+        $this->assertSame('02300T', $rows[0]['no_spp']);
+        $this->assertSame(['02300t'], SppRecord::where('tahun', '2026')->pluck('no_spp_key')->all());
+    }
+
+    public function test_nomor_baris_dengan_isi_yang_sudah_berubah_ditolak(): void
+    {
+        $rows = [$this->row(['nomor_kontrak' => 'EP-01']), $this->row(['nomor_kontrak' => 'EP-02'])];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+        $t = $this->target($editor, 0);
+
+        // Baris 2 dihapus langsung di spreadsheet: baris EP-02 naik ke baris 2
+        array_shift($rows);
+
+        $this->actingAs($editor)->putJson('/api/spp/baris-2', ['year' => '2026', 'no_spp' => '1'] + $t)
+            ->assertStatus(409)->assertJsonPath('baris_berubah', true);
+        $this->actingAs($editor)->deleteJson("/api/spp/baris-2?year=2026&baris={$t['baris']}&sidik={$t['sidik']}")
+            ->assertStatus(409);
+        $this->assertSame([['EP-02', '']], array_map(fn ($r) => [$r['nomor_kontrak'], $r['no_spp']], $rows));
+    }
+
+    public function test_no_spp_beda_tulisan_ditolak_dan_berkas_mirip_minta_konfirmasi(): void
+    {
+        $rows = [
+            $this->row(['no_spp' => '02088T', 'nomor_kontrak' => 'K-X', 'nilai_tagihan' => 'Rp 700']),
+            $this->row(['no_spp' => '01921T', 'nomor_kontrak' => 'K-Y', 'nilai_tagihan' => 'Rp 800']),
+        ];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+
+        // Spasi, huruf kecil & nol di depan diabaikan: nomor yang sama
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload(['no_spp' => '2088 t']))
+            ->assertStatus(422)->assertJsonValidationErrors('no_spp');
+
+        // Angka sama, akhiran beda: hanya peringatan
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload(['no_spp' => '1921']))
+            ->assertStatus(409)->assertJsonPath('perlu_konfirmasi', true);
+        $this->assertCount(2, $rows);
+
+        // Kontrak + nilai tagihan sama dengan berkas lain: peringatan
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload(['no_spp' => '05000T', 'nomor_kontrak' => 'k-x ', 'nilai_tagihan' => 'Rp 700']))
+            ->assertStatus(409)->assertJsonPath('perlu_konfirmasi', true);
+
+        // Tetap disimpan setelah dikonfirmasi
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload(['no_spp' => '1921', 'abaikan_peringatan' => true]))
+            ->assertCreated();
+        $this->assertCount(3, $rows);
+    }
+
+    public function test_berkas_diproses_tanpa_tanggal_tahap_dihitung_tahap_1(): void
+    {
+        $rows = [
+            $this->row(['no_spp' => 'A1']),
+            $this->row(['no_spp' => 'A2', 'buat_spp' => '2026-12-01']),
+            $this->row(['no_spp' => 'A3', 'ket' => 'DITOLAK']),
+        ];
+        $this->fakeSheets($rows);
+
+        $res = $this->actingAs($this->editor())->getJson('/api/spp?year=2026')->assertOk();
+        $this->assertSame('tahap_1', $res->json('data.0._tahap_aktif'));
+        $this->assertSame('tahap_3', $res->json('data.1._tahap_aktif'));
+        $this->assertNull($res->json('data.2._tahap_aktif'));
+        $this->assertSame(1, $res->json('metrics.pipeline_counts.tahap_1'));
+        $this->assertSame('tahap_1', SppRecord::where('no_spp_key', 'a1')->value('tahap'));
     }
 }

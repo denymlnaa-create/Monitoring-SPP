@@ -128,7 +128,7 @@ const LOG_SOURCE_BADGE = {
 };
 
 function actionBadgeClass(action) {
-    if (action.endsWith('_delete') || action === 'login_failed') return 'bg-rose-50 text-rose-600';
+    if (action.endsWith('_delete') || action === 'login_failed' || action === 'login_locked') return 'bg-rose-50 text-rose-600';
     if (action.endsWith('_create') || action === 'sync_initial') return 'bg-emerald-50 text-emerald-700';
     if (action === 'spp_milestone') return 'bg-sky-50 text-sky-700';
     if (action.endsWith('_update')) return 'bg-amber-50 text-amber-700';

@@ -27,6 +27,8 @@ class ActivityLog extends Model
         'user_delete' => 'Hapus akun',
         'login' => 'Login',
         'login_failed' => 'Login gagal',
+        'login_locked' => 'Login dikunci',
+        'password_change' => 'Ganti password',
         'logout' => 'Logout',
     ];
 

@@ -23,7 +23,7 @@ Data berkas SPP tetap disimpan di **Google Sheets** (satu tab per tahun anggaran
 | Backend | Laravel 12, PHP 8.2+ |
 | Database | MySQL 8 (pengguna, riwayat aktivitas, master data, salinan data SPP) |
 | Sumber data SPP | Google Sheets API v4 lewat *service account* |
-| Tampilan | Blade, Tailwind (CDN), Chart.js, Font Awesome, JavaScript biasa di `public/js/` |
+| Tampilan | Blade, Tailwind CSS v3 (dikompilasi ke `public/css/app.css`), Chart.js, Font Awesome, JavaScript biasa di `public/js/`. Semua aset disajikan dari server sendiri, tanpa CDN. |
 
 ## Persiapan
 
@@ -33,6 +33,7 @@ Yang dibutuhkan:
 - MySQL 8
 - Akun Google Cloud dengan **Google Sheets API** aktif dan satu *service account*
 - Spreadsheet Google yang di-*share* ke email service account sebagai **Editor**
+- Node.js 18 atau lebih baru **hanya** jika mengubah tampilan (lihat [Mengubah tampilan](#mengubah-tampilan)). Server tidak membutuhkan Node.js.
 
 > Untuk pengembangan di Windows, [Laragon](https://laragon.org) sudah menyediakan PHP, MySQL, dan Composer.
 
@@ -101,6 +102,25 @@ Buka `http://localhost:8000`, login sebagai admin, lalu buka `/test-connection` 
 
 Lihat [CLAUDE.md](CLAUDE.md) untuk catatan arsitektur yang lebih rinci.
 
+## Mengubah tampilan
+
+Halaman memakai kelas Tailwind CSS v3 yang dikompilasi menjadi satu file, `public/css/app.css`. File itu ikut di-commit, sehingga server cukup menyajikannya tanpa Node.js.
+
+Setiap kali menambah atau mengubah kelas Tailwind di `resources/views` atau `public/js`, bangun ulang CSS lalu commit hasilnya:
+
+```bash
+npm install        # sekali saja
+npm run build      # menulis ulang public/css/app.css
+```
+
+Selama pengembangan, `composer dev` (atau `npm run dev`) memantau perubahan dan membangun ulang otomatis. Beberapa aturan:
+
+- Tulis nama kelas utuh, misalnya `'bg-rose-50'`. Kelas yang dirakit dari potongan string (`'bg-' + warna`) tidak ikut terbangun.
+- Jangan memasang dua kelas yang mengatur hal sama di satu elemen (misalnya `text-slate-800` dan `text-slate-300`). Tukar kelasnya, jangan ditumpuk.
+- Tema (font Plus Jakarta Sans, warna `kementan`) ada di `tailwind.config.js`; sumber CSS di `resources/css/app.css`.
+
+Pustaka pihak ketiga disimpan di `public/vendor` beserta lisensinya: Font Awesome Free 6.5.1, Chart.js 4.6.3, html2pdf.js 0.10.1 (untuk Unduh PDF di Panduan), dan font Plus Jakarta Sans (SIL OFL). Kebijakan keamanan (CSP) hanya mengizinkan aset dari server sendiri, jadi pustaka baru juga harus disimpan di `public/vendor`, bukan dimuat dari CDN.
+
 ## Peran pengguna
 
 | Peran | Hak akses |
@@ -133,6 +153,7 @@ Tes memakai SQLite in-memory dan **tidak menyentuh Google Sheets asli**, karena 
 - [ ] Akun MySQL khusus aplikasi, bukan `root` tanpa password
 - [ ] HTTPS aktif
 - [ ] Semua password akun awal sudah diganti
+- [ ] `public/css/app.css` sudah dibangun ulang (`npm run build`) dan di-commit jika ada perubahan tampilan. Node.js tidak perlu dipasang di server.
 - [ ] Urutan: `composer install --no-dev` → `php artisan migrate --seed` → `php artisan optimize`. Seed harus **sebelum** `optimize`, karena setelah config di-cache isi `SEED_*_PASSWORD` di `.env` tidak terbaca lagi dan password awal akan dibuat acak.
 - [ ] Backup database terjadwal
 

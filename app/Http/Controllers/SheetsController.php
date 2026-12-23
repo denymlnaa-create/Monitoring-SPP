@@ -36,11 +36,7 @@ class SheetsController extends Controller
                 'sheets'         => $years,
             ]);
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'status'  => 'Disconnected',
-                'message' => 'Gagal terkoneksi ke Google Sheets API: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal terkoneksi ke Google Sheets', $e, ['status' => 'Disconnected']);
         }
     }
 
@@ -74,10 +70,7 @@ class SheetsController extends Controller
                 'message' => "Sheet tahun '{$year}' berhasil dibuat dengan 36 header kolom.",
             ], 201);
         } catch (Exception $e) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Gagal membuat sheet: ' . $e->getMessage(),
-            ], 500);
+            return $this->sheetsErrorResponse('Gagal membuat sheet', $e);
         }
     }
 }

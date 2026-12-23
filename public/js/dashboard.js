@@ -406,9 +406,39 @@ function rowKey(row) {
     return String((row && (row._key || row.no_spp)) || '').trim();
 }
 
+// REFERENSI BERKAS di halaman: kuncinya, atau "#baris:N:sidik" untuk berkas tanpa kunci unik
+// (belum punya NO SPP/BA, atau nomornya dobel). Berkas seperti itu diubah lewat nomor baris + sidik jari;
+// server menolak bila isi baris itu sudah berubah sejak halaman dimuat, jadi tidak salah menimpa baris.
+function rowRef(row) {
+    const k = rowKey(row);
+    return (k && (row._dobel_baris || []).length < 2) ? k : `#baris:${row._row_index}:${row._sidik || ''}`;
+}
+
+function parseBarisRef(ref) {
+    const m = /^#baris:(\d+):(.*)$/.exec(String(ref || ''));
+    return m ? { baris: Number(m[1]), sidik: m[2] } : null;
+}
+
 function findRowByKey(key) {
+    const ref = parseBarisRef(key);
+    if (ref) return allSPPRows.find(r => Number(r._row_index) === ref.baris && String(r._sidik || '') === ref.sidik);
     const k = String(key || '').trim().toLowerCase();
     return k ? allSPPRows.find(r => rowKey(r).toLowerCase() === k) : undefined;
+}
+
+// Alamat API + data tambahan untuk satu referensi berkas
+function refTarget(ref) {
+    const b = parseBarisRef(ref);
+    if (!b) return { path: keyPath(ref), noSpp: ref, extra: {} };
+    return { path: `baris-${b.baris}`, noSpp: '', extra: { baris: b.baris, sidik: b.sidik } };
+}
+
+// Setelah berkas lewat nomor baris disimpan, isinya (dan sidik jarinya) berubah: ambil referensi barunya
+function refreshRef(ref) {
+    const b = parseBarisRef(ref);
+    if (!b) return ref;
+    const row = allSPPRows.find(r => Number(r._row_index) === b.baris);
+    return row ? rowRef(row) : ref;
 }
 
 // Kunci untuk URL: Apache menolak "/" ter-encode, jadi kunci berkarakter khusus dikirim sebagai k_ + base64url
@@ -422,7 +452,7 @@ function keyPath(key) {
 function rowKeyLabel(row) {
     if (String(row.no_spp || '').trim()) return String(row.no_spp).trim();
     const k = rowKey(row);
-    return k ? `Belum ada NO SPP • ${k}` : '-';
+    return k ? `Belum ada NO SPP • ${k}` : `Tanpa nomor • baris ${row._row_index}`;
 }
 
 function getFilteredSortedRows() {
@@ -511,7 +541,7 @@ function renderFigmaTable(animateRows = true) {
         const status = getRowStatus(row);
         const doneCount = countDoneStages(row);
         const progressPct = Math.round((doneCount / 7) * 100);
-        const noSppJs = escapeHtml(JSON.stringify(rowKey(row)));
+        const noSppJs = escapeHtml(JSON.stringify(rowRef(row)));
         const kontrakJs = escapeHtml(JSON.stringify(String(row.nomor_kontrak || '')));
 
         // Status Badge
@@ -563,7 +593,7 @@ function renderFigmaTable(animateRows = true) {
                 <td class="py-3 px-5">
                     ${String(row.no_spp || '').trim()
                         ? `<div class="font-extrabold text-slate-900">${escapeHtml(row.no_spp)}</div>`
-                        : `<div class="font-bold text-amber-700 text-xs">Belum ada NO SPP</div><div class="text-[11px] text-slate-600 font-semibold truncate max-w-[180px]">${escapeHtml(rowKey(row) || '-')}</div>`}
+                        : `<div class="font-bold text-amber-700 text-xs">Belum ada NO SPP</div><div class="text-[11px] text-slate-600 font-semibold truncate max-w-[180px]">${escapeHtml(rowKey(row) || `Tanpa No BAP/BAST/BAPP • baris ${row._row_index}`)}</div>`}
                     ${(row._dobel_baris || []).length > 1 ? `
                         <span class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
                             title="Nomor ini ada di baris ${escapeHtml(daftarBaris(row._dobel_baris))} spreadsheet">
@@ -951,7 +981,7 @@ function openModalEditSPP(noSpp) {
 
     removeExtraSelectOptions();
     const hiddenOriginal = document.getElementById('edit_original_no_spp');
-    if (hiddenOriginal) hiddenOriginal.value = rowKey(row);
+    if (hiddenOriginal) hiddenOriginal.value = rowRef(row);
 
     const titleEl = document.getElementById('modal-spp-title');
     const subtitleEl = document.getElementById('modal-spp-subtitle');
@@ -1072,41 +1102,40 @@ function removeExtraSelectOptions() {
 }
 
 const BULAN_INPUT = {
-    jan: 1, feb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, agt: 8, aug: 8,
-    sep: 9, okt: 10, oct: 10, nov: 11, des: 12, dec: 12,
+    jan: 1, feb: 2, peb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, agt: 8, ags: 8, aug: 8,
+    sep: 9, okt: 10, oct: 10, nov: 11, nop: 11, des: 12, dec: 12,
 };
+// Sama dengan TanggalIndonesia::normalize(): buang tanda di depan, jam di belakang, dan koma
+function normalizeSheetDate(value) {
+    let text = String(value || '').trim().replace(/^[-–.,'\s]+/, '');
+    text = text.replace(/^(.*?\d{2,4})[\s,]+\d{1,2}[:.]?\d{2}(?:[:.]?\d{2})?$/, '$1');
+    return text.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// "YYYY-MM-DD" untuk kotak tanggal, atau '' bila tanggalnya tidak ada (mis. 00/01/1900, 31/02/2026)
+function isoDateOrEmpty(year, month, day) {
+    const check = new Date(year, month - 1, day);
+    if (!month || check.getFullYear() !== year || check.getMonth() !== month - 1 || check.getDate() !== day) return '';
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 function formatDateForInput(dateStr) {
     if (!dateStr || typeof dateStr !== 'string') return '';
-    const trimmed = dateStr.trim();
+    const trimmed = normalizeSheetDate(dateStr);
     if (!trimmed) return '';
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-        return trimmed;
+    const ymd = trimmed.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (ymd) {
+        return isoDateOrEmpty(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
     }
-    const dmy = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    const dmy = trimmed.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
     if (dmy) {
-        const day = dmy[1].padStart(2, '0');
-        const month = dmy[2].padStart(2, '0');
-        const year = dmy[3];
-        return `${year}-${month}-${day}`;
+        return isoDateOrEmpty(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
     }
-    // "04 Mei 2026", "4 maret 2026", "14-Apr-26"
-    const named = trimmed.match(/^(\d{1,2})[\s\-]+([A-Za-z]+)\.?[\s\-]+(\d{4}|\d{2})$/);
+    // "04 Mei 2026", "4 maret 2026", "14-Apr-26", "21sept 2026", "03-Des-2026"
+    const named = trimmed.match(/^(\d{1,2})[\s\-.]*([A-Za-z]+)\.?[\s\-.]*(\d{4}|\d{2})$/);
     if (named) {
         const month = BULAN_INPUT[named[2].slice(0, 3).toLowerCase()];
         const year = named[3].length === 2 ? 2000 + Number(named[3]) : Number(named[3]);
-        const day = Number(named[1]);
-        const check = new Date(year, (month || 1) - 1, day);
-        if (month && check.getMonth() === month - 1 && check.getDate() === day) {
-            return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        }
-        return '';
-    }
-    const ymd = trimmed.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
-    if (ymd) {
-        const year = ymd[1];
-        const month = ymd[2].padStart(2, '0');
-        const day = ymd[3].padStart(2, '0');
-        return `${year}-${month}-${day}`;
+        return isoDateOrEmpty(year, month, Number(named[1]));
     }
     return '';
 }
@@ -1362,13 +1391,14 @@ function hitungSisaFigma(showNotif = false) {
     }
 }
 
+// Wajib untuk berkas baru. Saat edit, kolom wajib hanya dicek bila kolomnya diubah (sama seperti server):
+// data lama banyak yang belum lengkap (mis. tagihan kosong) dan tidak boleh menghalangi perubahan kolom lain.
 const SPP_REQUIRED_FIELDS = [
     { id: 'input_nama_supplier', label: 'Nama supplier / PT / CV', tab: 1, type: 'text' },
     { id: 'input_nomor_kontrak', label: 'Nomor kontrak', tab: 1, type: 'text' },
     { id: 'input_jenis_alat', label: 'Jenis alat / barang', tab: 1, type: 'text' },
-    // newOnly: wajib untuk berkas baru; saat edit hanya dicek bila kolomnya diubah (data lama banyak yang kosong)
-    { id: 'input_unit', label: 'Jumlah unit', tab: 1, type: 'text', newOnly: true },
-    { id: 'input_uraian', label: 'Uraian pembayaran', tab: 1, type: 'text', newOnly: true },
+    { id: 'input_unit', label: 'Jumlah unit', tab: 1, type: 'text' },
+    { id: 'input_uraian', label: 'Uraian pembayaran', tab: 1, type: 'text' },
     { id: 'input_nilai_kontrak', label: 'Nilai kontrak', tab: 2, type: 'currency' },
     { id: 'input_nilai_tagihan', label: 'Nilai tagihan / SPM', tab: 2, type: 'currency' },
 ];
@@ -1377,17 +1407,25 @@ const SPP_ERROR_CLASSES = ['border-rose-500', 'ring-2', 'ring-rose-100', 'bg-ros
 
 function parseCurrencyClient(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-    const raw = String(value || '').trim().replace(/rp\.?/gi, '').replace(/\s+/g, '');
+    // Sama dengan GoogleSheetsService::parseCurrency(): titik = ribuan, koma = desimal
+    let raw = String(value || '').trim();
+    const negative = raw.startsWith('-');
+    raw = raw.replace(/^-+/, '').replace(/rp\.?/gi, '').replace(/\s+/g, '');
     if (!raw) return 0;
 
+    let num;
     if (raw.includes(',')) {
         const [intPart = '0', decPart = '0'] = raw.split(',');
         const intDigits = intPart.replace(/[^0-9]/g, '') || '0';
         const decDigits = decPart.replace(/[^0-9]/g, '').slice(0, 2);
-        return parseFloat(`${intDigits}.${decDigits || '0'}`) || 0;
+        num = parseFloat(`${intDigits}.${decDigits || '0'}`) || 0;
+    } else if (/^\d+\.\d{1,2}$/.test(raw)) {
+        // Satu titik + 1–2 angka ("1500000.5") hanya mungkin desimal
+        num = parseFloat(raw) || 0;
+    } else {
+        num = parseFloat(raw.replace(/[^0-9]/g, '') || '0') || 0;
     }
-
-    return parseFloat(raw.replace(/[^0-9]/g, '') || '0') || 0;
+    return negative ? -num : num;
 }
 
 // ==========================================
@@ -1553,7 +1591,7 @@ function validateFigmaSppForm() {
     SPP_REQUIRED_FIELDS.forEach((field) => {
         const el = document.getElementById(field.id);
         if (!el) return;
-        if (field.newOnly && isEditForm && (el.value || '') === ((editInitialValues || {})[el.name] ?? '')) return;
+        if (isEditForm && (el.value || '') === ((editInitialValues || {})[el.name] ?? '')) return;
 
         const raw = (el.value || '').trim();
         const isValid = field.type === 'currency'
@@ -1675,19 +1713,33 @@ async function handleFigmaSubmit(e) {
     }
 
     try {
-        const url = isEditMode 
-            ? `/api/spp/${keyPath(editOriginalNoSpp)}`
+        const target = isEditMode ? refTarget(editOriginalNoSpp) : null;
+        if (target) Object.assign(data, target.extra);
+        const url = isEditMode
+            ? `/api/spp/${target.path}`
             : '/api/spp';
         const method = isEditMode ? 'PUT' : 'POST';
 
         showToast(isEditMode ? "Menyimpan perubahan berkas ke Google Sheets..." : "Menyimpan berkas baru ke Google Sheets...", "info");
 
-        const result = await apiFetchJson(url, {
+        const kirim = (body) => apiFetchJson(url, {
             method: method,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
+            body: JSON.stringify(body)
         });
+        let result = await kirim(data);
         if (!result) return;
+
+        // Berkas baru mirip berkas yang sudah ada: tanya dulu, bisa tetap disimpan (mis. termin bernilai sama)
+        if (!isEditMode && !result.success && result.perlu_konfirmasi) {
+            const daftar = (result.peringatan || []).map(p => `• ${p}`).join('\n');
+            if (!confirm(`${result.message}\n\n${daftar}\n\nTetap simpan sebagai berkas baru?`)) {
+                showToast('Belum disimpan. Periksa dulu berkas yang mirip di tabel.', 'info');
+                return;
+            }
+            result = await kirim({ ...data, abaikan_peringatan: true });
+            if (!result) return;
+        }
         if (result.success) {
             showToast(result.message || (isEditMode ? "Berkas SPP berhasil diperbarui!" : "Berkas SPP berhasil disimpan!"), "success");
             if (!isEditMode) clearSppDraft();
@@ -1725,7 +1777,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     }
 
     currentDetailKontrak = row.nomor_kontrak || '';
-    currentDetailNoSpp = rowKey(row);
+    currentDetailNoSpp = rowRef(row);
 
     // Title & Subtitle
     document.getElementById('detail-title-spp').innerText = `SPP #${rowKeyLabel(row)}`;
@@ -1770,12 +1822,18 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     document.getElementById('detail-sumber').innerText = row.sumber || '-';
     document.getElementById('detail-kode-mak').innerText = row.kode_mak || '-';
 
-    // Kolom lain dari spreadsheet; yang kosong ditampilkan "-" berwarna pudar
+    // Kolom lain dari spreadsheet; yang kosong ditampilkan "-" berwarna pudar.
+    // Warna aslinya ditukar, bukan ditumpuk: dua kelas warna sekaligus membuat hasilnya bergantung
+    // urutan aturan di CSS (di public/css/app.css text-slate-300 kalah dari text-slate-800).
     const setDetailText = (id, value) => {
         const el = document.getElementById(id);
         if (!el) return;
         const text = String(value ?? '').trim();
         el.innerText = text || '-';
+        if (el.dataset.warnaAsli === undefined) {
+            el.dataset.warnaAsli = [...el.classList].find(c => /^text-slate-\d+$/.test(c) && c !== 'text-slate-300') || '';
+        }
+        if (el.dataset.warnaAsli) el.classList.toggle(el.dataset.warnaAsli, Boolean(text));
         el.classList.toggle('text-slate-300', !text);
     };
     setDetailText('detail-nilai-tagihan', row.nilai_tagihan);
@@ -1938,10 +1996,11 @@ async function saveDetailMilestones() {
 
     try {
         showToast("Menyimpan tahapan berkas ke Google Sheets...", "info");
-        const result = await apiFetchJson(`/api/spp/${keyPath(activeNoSpp)}`, {
+        const target = refTarget(activeNoSpp);
+        const result = await apiFetchJson(`/api/spp/${target.path}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ year: currentYear, ...changes })
+            body: JSON.stringify({ year: currentYear, ...changes, ...target.extra })
         });
         if (!result) return;
         if (result.success) {
@@ -1949,7 +2008,7 @@ async function saveDetailMilestones() {
             await loadDashboardData(currentYear, { quiet: true });
             const modal = document.getElementById('modal-detail-spp');
             if (modal && !modal.classList.contains('hidden') && currentDetailNoSpp === activeNoSpp) {
-                openModalDetailSPP(activeNoSpp, true);
+                openModalDetailSPP(refreshRef(activeNoSpp), true);
             }
         } else {
             showToast(result.message || "Gagal menyimpan tahapan.", "error");
@@ -2003,12 +2062,14 @@ async function quickMarkSP2D() {
 
     try {
         showToast("Menandai berkas SP2D Terbit di Google Sheets...", "info");
+        const target = refTarget(activeNoSpp);
         const result = await apiFetchJson('/api/spp/milestone', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 year: currentYear,
-                no_spp: activeNoSpp,
+                ...(target.noSpp ? { no_spp: target.noSpp } : {}),
+                ...target.extra,
                 stage: 'sp2d',
                 date: tglSp2d,
                 is_sp2d: true,
@@ -2023,7 +2084,7 @@ async function quickMarkSP2D() {
             await loadDashboardData(currentYear, { quiet: true });
             const modal = document.getElementById('modal-detail-spp');
             if (modal && !modal.classList.contains('hidden') && currentDetailNoSpp === activeNoSpp) {
-                openModalDetailSPP(activeNoSpp, true);
+                openModalDetailSPP(refreshRef(activeNoSpp), true);
             }
         } else {
             showToast(result.message || "Gagal menandai SP2D.", "error");
@@ -2072,11 +2133,13 @@ function openModalHapusSPP(noSpp) {
         return;
     }
 
-    targetHapusNoSpp = rowKey(row);
+    targetHapusNoSpp = rowRef(row);
     const elNomor = document.getElementById('hapus-spp-nomor');
     const elSupplier = document.getElementById('hapus-spp-supplier');
 
-    if (elNomor) elNomor.innerText = `SPP #${rowKeyLabel(row)}`;
+    // Berkas dobel: sebutkan barisnya, karena yang dihapus hanya baris ini
+    const barisDobel = (row._dobel_baris || []).length > 1 ? ` • baris ${row._row_index}` : '';
+    if (elNomor) elNomor.innerText = `SPP #${rowKeyLabel(row)}${barisDobel}`;
     if (elSupplier) elSupplier.innerText = row.nama_supplier || 'Tanpa Nama Rekanan';
 
     openSmoothModal(document.getElementById('modal-hapus-spp'));
@@ -2112,13 +2175,15 @@ async function confirmHapusSPP() {
 
     try {
         showToast("Menghapus berkas dari Google Sheets...", "info");
-        const result = await apiFetchJson(`/api/spp/${keyPath(targetHapusNoSpp)}?year=${encodeURIComponent(currentYear)}`, {
+        const target = refTarget(targetHapusNoSpp);
+        const query = new URLSearchParams({ year: currentYear, ...target.extra });
+        const result = await apiFetchJson(`/api/spp/${target.path}?${query}`, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' }
         });
         if (!result) return;
         if (result.success) {
-            showToast(result.message || `Berkas SPP #${targetHapusNoSpp} berhasil dihapus.`, "success");
+            showToast(result.message || 'Berkas SPP berhasil dihapus.', "success");
             closeModalHapusSPP();
             loadDashboardData(currentYear, { quiet: true });
         } else {
@@ -2192,13 +2257,13 @@ function resetUserForm() {
     if (submitBtn) submitBtn.innerHTML = '<i class="fa-solid fa-check text-xs"></i><span>Simpan Akun</span>';
     if (pwdInput) {
         pwdInput.required = true;
-        pwdInput.placeholder = 'Minimal 6 karakter';
+        pwdInput.placeholder = 'Min. 8 karakter, huruf & angka';
         pwdInput.type = 'password';
     }
     const eyeIcon = document.getElementById('user-password-eye');
     if (eyeIcon) eyeIcon.className = 'fa-regular fa-eye text-xs';
     if (pwdMark) pwdMark.classList.remove('hidden');
-    if (pwdHint) pwdHint.innerText = 'Wajib diisi minimal 6 karakter untuk akun baru.';
+    if (pwdHint) pwdHint.innerText = 'Wajib diisi untuk akun baru: minimal 8 karakter, berisi huruf dan angka.';
 }
 
 function editUserRow(id) {
@@ -2536,17 +2601,24 @@ function daftarBaris(baris) {
     return b.length > 1 ? `${b.slice(0, -1).join(', ')} dan ${b[b.length - 1]}` : (b[0] || '');
 }
 
-// Peringatan di modal detail bila NO SPP / nomor BA berkas ini muncul di lebih dari satu baris
+// Peringatan di modal detail: nomornya dobel, atau berkas belum punya nomor pengenal sama sekali
 function renderDetailDobel(row) {
     const box = document.getElementById('detail-dobel-box');
     if (!box) return;
     const baris = row._dobel_baris || [];
-    box.classList.toggle('hidden', baris.length < 2);
-    if (baris.length < 2) return;
-    document.getElementById('detail-dobel-text').innerText =
-        `Berkas ini muncul di ${baris.length} baris spreadsheet (baris ${daftarBaris(baris)}). `
-        + `Detail di bawah diambil dari baris ${baris[0]}. Berkas ini belum bisa diubah atau dihapus dari web `
-        + `sampai baris yang dobel dirapikan di spreadsheet.`;
+    const tanpaKunci = !rowKey(row);
+    box.classList.toggle('hidden', baris.length < 2 && !tanpaKunci);
+    const textEl = document.getElementById('detail-dobel-text');
+    const judulEl = document.getElementById('detail-dobel-judul');
+    if (judulEl) judulEl.innerText = tanpaKunci ? 'Belum punya nomor pengenal' : 'Berkas dobel';
+    if (tanpaKunci) {
+        textEl.innerText = `Berkas di baris ${row._row_index} ini belum punya NO SPP maupun No BAP / BAST / BAPP. `
+            + `Klik Ubah lalu isi salah satunya, supaya berkas punya nomor pengenal.`;
+    } else if (baris.length > 1) {
+        textEl.innerText = `Nomor berkas ini muncul di ${baris.length} baris spreadsheet (baris ${daftarBaris(baris)}). `
+            + `Yang tampil di sini adalah baris ${row._row_index}; ubah atau hapus dari sini hanya mengenai baris ini. `
+            + `Rapikan baris yang dobel: hapus yang ganda atau perbaiki nomornya.`;
+    }
 }
 
 // Daftar berkas dobel di atas tabel; klik nomornya untuk mencari berkas tersebut
@@ -2567,7 +2639,7 @@ function renderDobelAlert(dobel) {
             <i class="fa-solid fa-triangle-exclamation text-rose-600 mt-0.5"></i>
             <div class="min-w-0">
                 <p class="font-bold text-rose-800">Ada ${list.length} berkas dengan nomor dobel di spreadsheet</p>
-                <p class="text-rose-700 mt-0.5">Satu nomor tercatat di lebih dari satu baris, jadi berkas ini dikunci dari pengubahan lewat web. Rapikan di spreadsheet: hapus baris yang dobel atau perbaiki nomornya.</p>
+                <p class="text-rose-700 mt-0.5">Satu nomor tercatat di lebih dari satu baris, sehingga terhitung dua kali. Klik nomornya, buka tiap baris, lalu hapus yang ganda atau perbaiki nomornya (bisa dari web maupun spreadsheet).</p>
                 <div class="flex flex-wrap gap-1.5 mt-2">${chips}</div>
             </div>
         </div>`;

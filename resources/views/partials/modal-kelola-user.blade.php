@@ -59,14 +59,14 @@
                     <div>
                         <label for="user_password_input" class="block font-semibold text-slate-700 mb-1">Password <span id="user-password-required-mark" class="text-[#0e5935]">*</span></label>
                         <div class="relative">
-                            <input type="password" id="user_password_input" required minlength="6" placeholder="Minimal 6 karakter"
+                            <input type="password" id="user_password_input" required minlength="8" placeholder="Min. 8 karakter, huruf &amp; angka"
                                 class="w-full px-3 py-2 pr-9 bg-white border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] focus:ring-1 focus:ring-[#0e5935]">
                             <button type="button" onclick="toggleUserPasswordVisibility()" title="Lihat / sembunyikan password"
                                 class="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-600">
                                 <i id="user-password-eye" class="fa-regular fa-eye text-xs"></i>
                             </button>
                         </div>
-                        <p id="user-password-hint" class="text-[10px] text-slate-400 mt-1">Wajib diisi minimal 6 karakter untuk akun baru.</p>
+                        <p id="user-password-hint" class="text-[10px] text-slate-400 mt-1">Wajib diisi untuk akun baru: minimal 8 karakter, berisi huruf dan angka.</p>
                     </div>
                 </div>
 

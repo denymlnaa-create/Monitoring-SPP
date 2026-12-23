@@ -15,8 +15,8 @@ class ActivityLogController extends Controller
      */
     protected const CATEGORY_ACTIONS = [
         'spp' => ['spp_create', 'spp_update', 'spp_milestone', 'spp_delete', 'spp_catatan', 'master_create', 'sheet_create', 'sheet_update', 'sheet_delete', 'sync_initial', 'year_create'],
-        'akun' => ['user_create', 'user_update', 'user_delete'],
-        'login' => ['login', 'login_failed', 'logout'],
+        'akun' => ['user_create', 'user_update', 'user_delete', 'password_change'],
+        'login' => ['login', 'login_failed', 'login_locked', 'logout'],
     ];
 
     protected const USER_FIELD_LABELS = [
