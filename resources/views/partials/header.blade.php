@@ -97,9 +97,12 @@
                     <div class="flex items-center space-x-2 pl-2 border-l border-slate-200 shrink-0">
                         <div class="hidden sm:flex flex-col items-end leading-tight">
                             <span class="text-[11px] font-bold text-slate-800 max-w-[120px] truncate">{{ auth()->user()->name }}</span>
-                            <span class="text-[10px] font-semibold {{ auth()->user()->isAdmin() ? 'text-[#0e5935]' : (auth()->user()->canEdit() ? 'text-emerald-700' : 'text-slate-500') }}">
-                                {{ auth()->user()->roleLabel() }}
-                            </span>
+                            {{-- Peran hanya ditampilkan untuk akun yang bisa mengubah data (Admin & Editor) --}}
+                            @if(auth()->user()->canEdit())
+                                <span class="text-[10px] font-semibold {{ auth()->user()->isAdmin() ? 'text-[#0e5935]' : 'text-emerald-700' }}">
+                                    {{ auth()->user()->roleLabel() }}
+                                </span>
+                            @endif
                         </div>
                         @if(!$inPanduanPage)
                             <a href="{{ route('panduan') }}" id="nav-panduan-btn" title="Panduan penggunaan" class="w-8 h-8 rounded-xl border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50 text-slate-500 hover:text-[#0e5935] flex items-center justify-center text-xs transition">
