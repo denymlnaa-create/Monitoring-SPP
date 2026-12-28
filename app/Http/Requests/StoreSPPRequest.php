@@ -8,15 +8,14 @@ use App\Services\GoogleSheetsService;
 
 class StoreSPPRequest extends FormRequest
 {
+    /** Wajib sejak input awal. Kolom yang boleh menyusul ada di SppRules::KOLOM_MENYUSUL. */
     public const REQUIRED_TEXT_FIELDS = [
         'nama_supplier' => 'Nama supplier / PT / CV wajib diisi.',
         'nomor_kontrak' => 'Nomor kontrak wajib diisi.',
-        'jenis_alat'    => 'Jenis alat / barang wajib diisi.',
-        'unit'          => 'Jumlah unit wajib diisi.',
-        'uraian'        => 'Uraian pembayaran wajib diisi.',
     ];
 
-    public const REQUIRED_CURRENCY_FIELDS = [
+    /** Boleh kosong, tapi kalau diisi harus lebih dari Rp 0. */
+    public const POSITIVE_CURRENCY_FIELDS = [
         'nilai_kontrak' => 'Nilai kontrak',
         'nilai_tagihan' => 'Nilai tagihan / SPM',
     ];
@@ -71,11 +70,11 @@ class StoreSPPRequest extends FormRequest
             'tgl_selesai'      => 'nullable|string',
             'nomor_adendum'    => 'nullable|string',
             'tgl_adendum'      => 'nullable|string',
-            'jenis_alat'       => $coreRule,
-            'unit'             => [...explode('|', $coreRule), 'regex:/^\d+$/'],
-            'uraian'           => $coreRule,
-            'nilai_kontrak'    => $coreRule,
-            'nilai_tagihan'    => $coreRule,
+            'jenis_alat'       => 'nullable|string',
+            'unit'             => ['nullable', 'string', 'regex:/^\d+$/'],
+            'uraian'           => 'nullable|string',
+            'nilai_kontrak'    => 'nullable|string',
+            'nilai_tagihan'    => 'nullable|string',
             'sisa_kontrak'     => 'nullable|string',
             'ppn'              => 'nullable|string',
             'pph'              => 'nullable|string',
@@ -104,13 +103,12 @@ class StoreSPPRequest extends FormRequest
     }
 
     /**
-     * Validasi tambahan untuk memastikan nominal kontrak & tagihan bernilai > Rp 0.
+     * Validasi tambahan: kolom uang harus angka, dan nominal kontrak & tagihan yang diisi harus > Rp 0.
      */
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator) {
             $sheets = app(GoogleSheetsService::class);
-            $isUpdate = $this->isMethod('PUT') || $this->isMethod('PATCH');
 
             foreach (self::CURRENCY_FIELDS as $field => $label) {
                 $raw = trim((string) $this->input($field, ''));
@@ -119,11 +117,7 @@ class StoreSPPRequest extends FormRequest
                 }
             }
 
-            foreach (self::REQUIRED_CURRENCY_FIELDS as $field => $label) {
-                if ($isUpdate && !$this->has($field)) {
-                    continue;
-                }
-
+            foreach (self::POSITIVE_CURRENCY_FIELDS as $field => $label) {
                 $raw = trim((string) $this->input($field, ''));
                 if ($raw !== '' && !$validator->errors()->has($field) && $sheets->parseCurrency($raw) <= 0) {
                     $validator->errors()->add($field, "{$label} harus lebih besar dari Rp 0.");
@@ -143,9 +137,6 @@ class StoreSPPRequest extends FormRequest
         ];
         foreach (self::REQUIRED_TEXT_FIELDS as $field => $msg) {
             $messages["{$field}.required"] = $msg;
-        }
-        foreach (self::REQUIRED_CURRENCY_FIELDS as $field => $label) {
-            $messages["{$field}.required"] = "{$label} wajib diisi.";
         }
         return $messages;
     }

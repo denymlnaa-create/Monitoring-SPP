@@ -276,7 +276,7 @@
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">d. Daftar berkas SPP</h3>
                     <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
                         <li><b>Cari</b>: ketik nama perusahaan, NO SPP, nomor kontrak, jenis alat, atau No BAP/BAST/BAPP.</li>
-                        <li><b>Status</b>: saring berkas menurut status (Semua, SP2D Terbit, Dalam Proses, Tertahan, Ditolak).</li>
+                        <li><b>Status</b>: saring berkas menurut status (Semua, SP2D Terbit, Dalam Proses, Tertahan, Belum Lengkap, Ditolak).</li>
                         <li><b>Urutkan</b>: klik judul kolom (No. SPP, Supplier, Nilai kontrak, Progres, Status). Bawaannya, berkas terbaru tampil paling atas.</li>
                         <li>Tabel menampilkan <b>10 berkas per halaman</b>; gunakan tombol halaman di bawah tabel.</li>
                         <li><b>Klik baris berkas</b> untuk membuka detail lengkapnya (bab 6).</li>
@@ -303,6 +303,7 @@
                             <tbody class="divide-y divide-slate-100 text-slate-700">
                                 <tr><td class="p-2.5"><span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-bold">Dalam proses</span></td><td class="p-2.5">Berkas sedang berjalan di salah satu dari 7 tahap.</td></tr>
                                 <tr><td class="p-2.5"><span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold">Tertahan</span></td><td class="p-2.5">Berkas dalam proses yang sudah <b>lebih dari 3 hari</b> berada di tahap yang sama. Perlu ditindaklanjuti.</td></tr>
+                                <tr><td class="p-2.5"><span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-bold">Belum lengkap</span></td><td class="p-2.5">Berkas dalam proses yang nilai kontrak, nilai tagihan, jenis alat, jumlah unit, atau uraiannya masih kosong. Arahkan kursor ke tandanya atau buka detail berkas untuk melihat kolom yang kurang.</td></tr>
                                 <tr><td class="p-2.5"><span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">SP2D terbit</span></td><td class="p-2.5">SP2D sudah terbit. Berkas selesai.</td></tr>
                                 <tr><td class="p-2.5"><span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold">Ditolak</span></td><td class="p-2.5">Berkas dikembalikan atau tidak dapat diproses.</td></tr>
                             </tbody>
@@ -343,12 +344,19 @@
                     <ol class="langkah space-y-2 text-sm text-slate-600">
                         <li>Pastikan <b>tahun</b> di bilah atas sudah benar, lalu klik <b>+ Tambah SPP</b>.</li>
                         <li>Isi formulir yang terdiri dari 4 tab: <b>Kontrak</b>, <b>Keuangan</b>, <b>Alur berkas</b>, dan <b>SP2D</b>. Pindah tab dengan tombol <b>Lanjut</b> atau klik nama tabnya.</li>
+                        <li>Untuk <b>nama PT</b> dan <b>jenis alat</b>, klik kolomnya lalu ketik sebagian nama untuk mencari. Bila tidak ada di daftar, klik <b>Tambah</b>.</li>
                         <li>Klik <b>Simpan SPP</b>. Berkas langsung tersimpan ke spreadsheet dan muncul paling atas di tabel.</li>
                     </ol>
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">Kolom wajib (bertanda <span class="text-rose-600">*</span>)</h3>
                     <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
-                        <li>Nama supplier, nomor kontrak, jenis alat, jumlah unit, uraian pembayaran, nilai kontrak, dan nilai tagihan.</li>
+                        <li>Nama supplier dan nomor kontrak.</li>
                         <li><b>NO SPP</b> boleh kosong bila nomornya belum terbit, <b>asal No BAP, BAST, atau BAPP</b> (tab Keuangan) sudah diisi. Nomor itu dipakai sebagai pengenal berkas sampai NO SPP diisi.</li>
+                    </ul>
+                    <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">Kolom yang bisa menyusul</h3>
+                    <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
+                        <li>Nilai kontrak, nilai tagihan, jenis alat, jumlah unit, dan uraian pembayaran boleh dikosongkan saat input awal, lalu dilengkapi kemudian (juga oleh Editor lain) lewat tombol <b>Ubah</b>.</li>
+                        <li>Selama masih ada yang kosong, berkas diberi tanda <b>Belum lengkap</b>. Untuk melihat semuanya, pilih <b>Status: Belum Lengkap</b> di atas tabel.</li>
+                        <li>Kelima kolom itu <b>wajib terisi sebelum berkas ditandai SP2D</b>.</li>
                     </ul>
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">Aturan pengisian</h3>
                     <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
@@ -358,7 +366,7 @@
                         <li>Nilai tagihan tidak boleh melebihi nilai kontrak; nilai SP2D tidak boleh melebihi nilai tagihan.</li>
                         <li>Tanggal selesai kontrak tidak boleh sebelum tanggal mulai. Nomor dan tanggal adendum diisi berpasangan.</li>
                         <li>NO SPP dan No BAP/BAST/BAPP tidak boleh sama dengan berkas lain di tahun yang sama.</li>
-                        <li>Status <b>SP2D</b> hanya bisa dipilih bila nomor, tanggal, dan nilai SP2D sudah diisi.</li>
+                        <li>Status <b>SP2D</b> hanya bisa dipilih bila nomor, tanggal, dan nilai SP2D sudah diisi dan berkas sudah lengkap.</li>
                     </ul>
                     <div class="kotak mt-4 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800">
                         Bila ada isian yang kurang atau salah, kolomnya ditandai merah dan muncul pesan di bagian bawah. Perbaiki kolom tersebut lalu simpan lagi.
@@ -378,7 +386,7 @@
 
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">b. Menandai SP2D terbit</h3>
                     <ol class="langkah space-y-2 text-sm text-slate-600">
-                        <li>Buka detail berkas yang belum SP2D.</li>
+                        <li>Buka detail berkas yang belum SP2D. Bila ada kotak <b>Belum lengkap</b>, lengkapi dulu lewat tombol <b>Ubah</b>.</li>
                         <li>Di bagian <b>Penerbitan SP2D Cepat</b>, isi <b>Nomor SP2D</b>, <b>Tanggal SP2D</b>, dan <b>Nilai SP2D (netto)</b>.</li>
                         <li>Klik <b>Tandai SP2D Terbit</b>. Status berkas berubah menjadi SP2D terbit.</li>
                     </ol>

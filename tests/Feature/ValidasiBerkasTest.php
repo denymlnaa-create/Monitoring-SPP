@@ -123,14 +123,71 @@ class ValidasiBerkasTest extends TestCase
             ->assertCreated();
     }
 
-    public function test_unit_dan_uraian_wajib_untuk_berkas_baru(): void
+    public function test_input_awal_cukup_pt_kontrak_dan_satu_nomor(): void
     {
         $rows = [];
         $this->fakeSheets($rows);
+        $editor = $this->editor();
+        $kosong = array_fill_keys(array_keys(SppRules::KOLOM_MENYUSUL), '');
 
-        $this->actingAs($this->editor())->postJson('/api/spp', $this->payload('A1', ['unit' => '', 'uraian' => '']))
-            ->assertStatus(422)->assertJsonValidationErrors(['unit', 'uraian']);
-        $this->assertSame([], $rows);
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload('A1', $kosong))->assertCreated()
+            ->assertJsonFragment(['message' => "Berkas SPP 'A1' berhasil ditambahkan ke Google Sheets. Masih perlu dilengkapi: Nilai kontrak, Nilai tagihan, Jenis alat, Jumlah unit, Uraian pembayaran."]);
+
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload('', $kosong))
+            ->assertStatus(422)->assertJsonValidationErrors('no_spp');
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload('A2', ['nama_supplier' => '', 'nomor_kontrak' => '']))
+            ->assertStatus(422)->assertJsonValidationErrors(['nama_supplier', 'nomor_kontrak']);
+        // Boleh kosong, tapi kalau diisi tetap harus lebih dari Rp 0
+        $this->actingAs($editor)->postJson('/api/spp', $this->payload('A3', ['nilai_kontrak' => 'Rp 0']))
+            ->assertStatus(422)->assertJsonValidationErrors('nilai_kontrak');
+        $this->assertSame(['A1'], array_keys($rows));
+    }
+
+    public function test_daftar_berkas_memberi_tahu_kolom_yang_belum_lengkap(): void
+    {
+        $rows = [
+            'A1' => $this->row('A1', ['nilai_tagihan' => 'Rp 0', 'unit' => '5', 'uraian' => 'Termin 1']),
+            'A2' => $this->row('A2', ['ket' => 'SP2D', '_row_index' => 3]),
+            'A3' => $this->row('A3', ['jenis_alat' => 'DRONE', 'unit' => '5', 'uraian' => 'Termin 1', '_row_index' => 4]),
+        ];
+        $this->fakeSheets($rows);
+
+        $data = $this->actingAs($this->editor())->getJson('/api/spp?year=2026')->assertOk()->json('data');
+        $this->assertSame(
+            ['A1' => ['Nilai tagihan', 'Jenis alat'], 'A2' => [], 'A3' => []],
+            array_column($data, '_belum_lengkap', 'no_spp')
+        );
+    }
+
+    public function test_sp2d_ditolak_selama_kolom_menyusul_masih_kosong(): void
+    {
+        $rows = ['F1' => $this->row('F1', ['nilai_tagihan' => '', 'unit' => '5', 'uraian' => 'Termin 1'])];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+        $sp2d = ['year' => '2026', 'no_sp2d' => '260003', 'tgl_sp2d' => '2026-05-01', 'nilai_sp2d' => 'Rp 400'];
+        $cepat = $sp2d + ['no_spp' => 'F1', 'stage' => 'sp2d', 'date' => '2026-05-01', 'is_sp2d' => true];
+
+        $this->actingAs($editor)->postJson('/api/spp/milestone', $cepat)
+            ->assertStatus(422)->assertJsonValidationErrors(['nilai_tagihan', 'jenis_alat']);
+        $this->actingAs($editor)->putJson('/api/spp/F1', $sp2d + ['ket' => 'SP2D'])
+            ->assertStatus(422)->assertJsonValidationErrors(['nilai_tagihan', 'jenis_alat']);
+        $this->assertSame('', $rows['F1']['ket']);
+
+        // Dilengkapi bersamaan dengan penandaan SP2D: boleh. Setelah SP2D tidak bisa dikosongkan lagi.
+        $this->actingAs($editor)->putJson('/api/spp/F1', $sp2d + ['ket' => 'SP2D', 'nilai_tagihan' => 'Rp 500', 'jenis_alat' => 'DRONE'])
+            ->assertOk();
+        $this->actingAs($editor)->putJson('/api/spp/F1', ['year' => '2026', 'uraian' => ''])
+            ->assertStatus(422)->assertJsonValidationErrors('uraian');
+    }
+
+    public function test_sisa_kontrak_kosong_selama_nilai_kontrak_belum_diisi(): void
+    {
+        $sheets = Mockery::mock(GoogleSheetsService::class)->makePartial();
+        $sheets->shouldReceive('getAllRows')->andReturn([]);
+        $sisa = array_search('sisa_kontrak', GoogleSheetsService::FIELD_KEYS, true);
+
+        $this->assertSame('', $sheets->mapDataTo36Columns(['no_spp' => 'A1'], '2026')[$sisa]);
+        $this->assertSame('Rp 1.000', $sheets->mapDataTo36Columns(['no_spp' => 'A1', 'nilai_kontrak' => 'Rp 1.000'], '2026')[$sisa]);
     }
 
     public function test_no_spp_diseragamkan_huruf_besar(): void
@@ -155,7 +212,7 @@ class ValidasiBerkasTest extends TestCase
 
     public function test_tombol_sp2d_cepat_wajib_lengkap(): void
     {
-        $rows = ['D1' => $this->row('D1')];
+        $rows = ['D1' => $this->row('D1', ['jenis_alat' => 'DRONE', 'unit' => '10', 'uraian' => 'Pembayaran 100%'])];
         $this->fakeSheets($rows);
         $editor = $this->editor();
         $base = ['year' => '2026', 'no_spp' => 'D1', 'stage' => 'sp2d', 'date' => '2026-05-01', 'is_sp2d' => true, 'tgl_sp2d' => '2026-05-01'];

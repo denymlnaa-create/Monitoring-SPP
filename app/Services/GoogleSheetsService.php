@@ -818,10 +818,10 @@ class GoogleSheetsService
 
         // Auto hitung Sisa Kontrak jika belum diisi
         if (!isset($data['sisa_kontrak']) || $data['sisa_kontrak'] === '') {
-            $nilaiKontrak = $this->parseCurrency($data['nilai_kontrak'] ?? 0);
-            $nilaiTagihan = $this->parseCurrency($data['nilai_tagihan'] ?? 0);
-            $sisa = max(0, $nilaiKontrak - $nilaiTagihan);
-            $data['sisa_kontrak'] = 'Rp ' . number_format($sisa, 0, ',', '.');
+            $data['sisa_kontrak'] = $this->hitungSisaKontrak(
+                $this->parseCurrency($data['nilai_kontrak'] ?? 0),
+                $this->parseCurrency($data['nilai_tagihan'] ?? 0)
+            );
         }
 
         foreach (self::FIELD_KEYS as $idx => $key) {
@@ -831,6 +831,12 @@ class GoogleSheetsService
         }
 
         return $this->normalizeRow36($row);
+    }
+
+    /** Kosong selama nilai kontrak belum diisi: "Rp 0" akan terbaca seolah kontraknya sudah habis. */
+    protected function hitungSisaKontrak(float $nilaiKontrak, float $nilaiTagihan): string
+    {
+        return $nilaiKontrak > 0 ? 'Rp ' . number_format(max(0, $nilaiKontrak - $nilaiTagihan), 0, ',', '.') : '';
     }
 
     /**
@@ -851,8 +857,7 @@ class GoogleSheetsService
                 ? $this->parseCurrency($data['nilai_tagihan'] ?? 0)
                 : $this->parseCurrency($row[8] ?? 0);
 
-            $sisa = max(0, $nilaiKontrak - $nilaiTagihan);
-            $data['sisa_kontrak'] = 'Rp ' . number_format($sisa, 0, ',', '.');
+            $data['sisa_kontrak'] = $this->hitungSisaKontrak($nilaiKontrak, $nilaiTagihan);
         }
 
         $cells = [];

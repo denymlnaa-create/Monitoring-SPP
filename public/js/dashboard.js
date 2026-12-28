@@ -464,6 +464,7 @@ function getFilteredSortedRows() {
         if (figmaFilter === 'ditolak' && status !== 'ditolak') return false;
         if (figmaFilter === 'process' && status !== 'process') return false;
         if (figmaFilter === 'tertahan' && !row._tertahan) return false;
+        if (figmaFilter === 'belum_lengkap' && !(row._belum_lengkap || []).length) return false;
         if (figmaStageFilter && row._tahap_aktif !== figmaStageFilter) return false;
 
         if (q !== '') {
@@ -571,6 +572,14 @@ function renderFigmaTable(animateRows = true) {
                 <i class="fa-regular fa-clock text-[10px]"></i> Tertahan ${row._hari_di_tahap} hari
             </span>
         ` : '';
+        // Berkas dalam proses yang kolomnya masih harus disusulkan
+        const kolomKosong = row._belum_lengkap || [];
+        const belumLengkapBadge = kolomKosong.length ? `
+            <span class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200"
+                title="Belum diisi: ${escapeHtml(kolomKosong.join(', '))}">
+                <i class="fa-regular fa-pen-to-square text-[10px]"></i> Belum lengkap (${kolomKosong.length})
+            </span>
+        ` : '';
         // Catatan berkas (alasan ditolak / tertunda), dipotong di tabel, lengkap saat diarahkan kursor
         const catatanBadge = row._catatan ? `
             <span class="mt-1 inline-flex items-start gap-1 max-w-[200px] text-[11px] ${status === 'ditolak' ? 'text-rose-700' : 'text-slate-500'}"
@@ -632,6 +641,7 @@ function renderFigmaTable(animateRows = true) {
                     <div class="flex flex-col items-start">
                         ${statusBadge}
                         ${tertahanBadge}
+                        ${belumLengkapBadge}
                         ${catatanBadge}
                     </div>
                 </td>
@@ -832,6 +842,7 @@ function updateFilterDrawerCounts() {
         sp2d: sp2dCount,
         process: processCount,
         tertahan: allSPPRows.filter(row => row._tertahan).length,
+        belum_lengkap: allSPPRows.filter(row => (row._belum_lengkap || []).length).length,
         ditolak: ditolakCount,
     };
 
@@ -863,6 +874,7 @@ function setFigmaFilter(type) {
         sp2d: 'SP2D Terbit',
         process: 'Dalam Proses',
         tertahan: 'Tertahan',
+        belum_lengkap: 'Belum Lengkap',
         ditolak: 'Ditolak',
     };
 
@@ -881,7 +893,7 @@ function setFigmaFilter(type) {
         }
     }
 
-    ['all', 'sp2d', 'process', 'tertahan', 'ditolak'].forEach(f => {
+    ['all', 'sp2d', 'process', 'tertahan', 'belum_lengkap', 'ditolak'].forEach(f => {
         const optBtn = document.getElementById(`filter-opt-${f}`);
         const checkIcon = document.getElementById(`filter-check-${f}`);
         const countBadge = document.getElementById(`filter-count-${f}`);
@@ -952,7 +964,7 @@ function openModalTambahSPP() {
     const submitBtn = document.getElementById('figma-btn-submit');
 
     if (titleEl) titleEl.innerText = 'Tambah SPP baru';
-    if (subtitleEl) subtitleEl.innerHTML = 'Lengkapi data wajib bertanda <span class="text-rose-600 font-bold">*</span> (Supplier, Kontrak, Jenis Alat, Unit, Uraian, Nilai Kontrak &amp; Tagihan). NO SPP boleh kosong bila sudah ada No BAP / BAST / BAPP.';
+    if (subtitleEl) subtitleEl.innerHTML = 'Cukup isi yang bertanda <span class="text-rose-600 font-bold">*</span>: Supplier, Nomor Kontrak, dan salah satu dari NO SPP / No BAP / BAST / BAPP. Kolom lain bisa dilengkapi kemudian.';
     if (submitBtn) submitBtn.innerText = 'Simpan SPP';
 
     removeExtraSelectOptions();
@@ -1374,6 +1386,15 @@ function hitungSisaFigma(showNotif = false) {
 
     const numK = parseCurrencyClient(valK);
     const numT = parseCurrencyClient(valT);
+    // Nilai kontrak belum diisi: sisa dibiarkan kosong ("Rp 0" akan terbaca seolah kontraknya habis)
+    if (numK <= 0) {
+        const el = document.getElementById('input_sisa_kontrak');
+        el.value = '';
+        updateTerbilangHint(el);
+        if (showNotif) showToast('Isi nilai kontrak dulu untuk menghitung sisa kontrak.', 'info');
+        return;
+    }
+
     const sisa = numK - numT;
 
     // Tagihan melebihi kontrak: tampilkan minus berwarna merah, jangan disamarkan jadi Rp 0
@@ -1392,16 +1413,16 @@ function hitungSisaFigma(showNotif = false) {
 }
 
 // Wajib untuk berkas baru. Saat edit, kolom wajib hanya dicek bila kolomnya diubah (sama seperti server):
-// data lama banyak yang belum lengkap (mis. tagihan kosong) dan tidak boleh menghalangi perubahan kolom lain.
+// data lama yang belum lengkap tidak boleh menghalangi perubahan kolom lain.
 const SPP_REQUIRED_FIELDS = [
-    { id: 'input_nama_supplier', label: 'Nama supplier / PT / CV', tab: 1, type: 'text' },
-    { id: 'input_nomor_kontrak', label: 'Nomor kontrak', tab: 1, type: 'text' },
-    { id: 'input_jenis_alat', label: 'Jenis alat / barang', tab: 1, type: 'text' },
-    { id: 'input_unit', label: 'Jumlah unit', tab: 1, type: 'text' },
-    { id: 'input_uraian', label: 'Uraian pembayaran', tab: 1, type: 'text' },
-    { id: 'input_nilai_kontrak', label: 'Nilai kontrak', tab: 2, type: 'currency' },
-    { id: 'input_nilai_tagihan', label: 'Nilai tagihan / SPM', tab: 2, type: 'currency' },
+    { id: 'input_nama_supplier', label: 'Nama supplier / PT / CV', tab: 1 },
+    { id: 'input_nomor_kontrak', label: 'Nomor kontrak', tab: 1 },
 ];
+// Boleh menyusul, tapi wajib terisi sebelum berkas ditandai SP2D (cermin SppRules::KOLOM_MENYUSUL)
+const SPP_KOLOM_MENYUSUL = {
+    nilai_kontrak: 'Nilai kontrak', nilai_tagihan: 'Nilai tagihan',
+    jenis_alat: 'Jenis alat', unit: 'Jumlah unit', uraian: 'Uraian pembayaran',
+};
 
 const SPP_ERROR_CLASSES = ['border-rose-500', 'ring-2', 'ring-rose-100', 'bg-rose-50/40'];
 
@@ -1506,7 +1527,7 @@ document.addEventListener('reset', (e) => setTimeout(() => refreshTerbilangHints
 // Kolom yang ikut dicek aturan format & antar-kolom (field = name di form)
 const SPP_RULE_FIELDS = {
     no_spp: 1, no_bap: 2, no_bast: 2, no_bapp: 2,
-    unit: 1, tgl_mulai: 1, tgl_selesai: 1, nomor_adendum: 1, tgl_adendum: 1,
+    jenis_alat: 1, unit: 1, uraian: 1, tgl_mulai: 1, tgl_selesai: 1, nomor_adendum: 1, tgl_adendum: 1,
     nilai_kontrak: 2, nilai_tagihan: 2, ppn: 2, pph: 2, denda: 2,
     no_sp2d: 4, tgl_sp2d: 4, nilai_sp2d: 4,
 };
@@ -1544,6 +1565,9 @@ function collectSppRuleErrors(values, changedKeys) {
             add(k, `${label} harus berupa angka, mis. Rp 1.500.000.`);
         }
     });
+    ['nilai_kontrak', 'nilai_tagihan'].forEach((k) => {
+        if (touches([k]) && get(k) !== '' && money(k) <= 0) add(k, `${SPP_KOLOM_MENYUSUL[k]} harus lebih besar dari Rp 0.`);
+    });
     // Pengenal berkas: NO SPP, atau minimal salah satu No BAP / BAST / BAPP
     if (touches(['no_spp', 'no_bap', 'no_bast', 'no_bapp'])
         && !['no_spp', 'no_bap', 'no_bast', 'no_bapp'].some(k => get(k) !== '')) {
@@ -1562,6 +1586,12 @@ function collectSppRuleErrors(values, changedKeys) {
         if (!get('no_sp2d')) add('no_sp2d', 'Status SP2D wajib disertai Nomor SP2D.');
         if (!get('tgl_sp2d')) add('tgl_sp2d', 'Status SP2D wajib disertai Tanggal SP2D.');
         if (!get('nilai_sp2d') || money('nilai_sp2d') <= 0) add('nilai_sp2d', 'Status SP2D wajib disertai Nilai SP2D lebih dari Rp 0.');
+    }
+    if (get('ket').toUpperCase() === 'SP2D') {
+        Object.entries(SPP_KOLOM_MENYUSUL).forEach(([k, label]) => {
+            const kosong = ['', '-'].includes(get(k)) || (k.startsWith('nilai_') && money(k) <= 0);
+            if (kosong && touches(['ket', k])) add(k, `${label} wajib diisi sebelum berkas ditandai SP2D.`);
+        });
     }
     if (touches(['nilai_sp2d', 'nilai_tagihan']) && get('nilai_sp2d') && get('nilai_tagihan')
         && money('nilai_sp2d') > money('nilai_tagihan')) {
@@ -1593,12 +1623,7 @@ function validateFigmaSppForm() {
         if (!el) return;
         if (isEditForm && (el.value || '') === ((editInitialValues || {})[el.name] ?? '')) return;
 
-        const raw = (el.value || '').trim();
-        const isValid = field.type === 'currency'
-            ? raw !== '' && parseCurrencyClient(raw) > 0
-            : raw !== '';
-
-        if (!isValid) {
+        if ((el.value || '').trim() === '') {
             invalidFields.push({ ...field, el });
             el.classList.add(...SPP_ERROR_CLASSES);
             if (!el._clearValidationBound) {
@@ -1812,6 +1837,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     document.getElementById('detail-uraian').innerText = row.uraian || 'Tidak ada uraian pembayaran.';
     renderDetailCatatan(row);
     renderDetailDobel(row);
+    renderDetailBelumLengkap(row);
 
     // Keuangan & Pajak
     document.getElementById('detail-nilai-kontrak').innerText = row.nilai_kontrak || 'Rp 0';
@@ -2030,6 +2056,11 @@ async function quickMarkSP2D() {
 
     // Nomor, tanggal, dan nilai SP2D wajib diisi; nilai tidak boleh melebihi tagihan
     const detailRow = findRowByKey(currentDetailNoSpp) || {};
+    const kolomKosong = detailRow._belum_lengkap || [];
+    if (kolomKosong.length) {
+        showToast(`Lengkapi dulu lewat tombol Ubah sebelum ditandai SP2D: ${kolomKosong.join(', ')}.`, 'error');
+        return;
+    }
     const quickErrors = [];
     if (!noSp2d) quickErrors.push(['quick-sp2d-nomor', 'Nomor SP2D wajib diisi.']);
     if (!(document.getElementById('quick-sp2d-tanggal')?.value || '').trim()) quickErrors.push(['quick-sp2d-tanggal', 'Tanggal SP2D wajib diisi.']);
@@ -2526,9 +2557,159 @@ function fillMasterSelect(type, selected) {
         el.appendChild(new Option(matched, matched));
     }
     el.value = matched;
+    if (masterSearchOpen === type) renderMasterSearch(type);
 }
 
+// ===== Pencarian di dropdown PT / jenis alat =====
+// <select> tetap menyimpan nilainya; panel ini hanya menggantikan daftar bawaan browser.
+let masterSearchOpen = null;
+let masterSearchActive = -1;
+
+// Titik & tanda baca diabaikan, jadi "pt rutan" menemukan "PT. RUTAN"
+function masterSearchText(val) {
+    return normalizeMasterName(String(val || '').replace(/[^\p{L}\p{N}]+/gu, ' '));
+}
+
+function toggleMasterSearch(type, awal = '') {
+    if (masterSearchOpen === type) {
+        closeMasterSearch(true);
+        return;
+    }
+    closeMasterSearch();
+    const panel = document.getElementById(`master-search-panel-${type}`);
+    const input = document.getElementById(`master-search-input-${type}`);
+    if (!panel || !input) return;
+    masterSearchOpen = type;
+    input.value = awal;
+    panel.classList.remove('hidden');
+    renderMasterSearch(type);
+    panel.scrollIntoView({ block: 'nearest' });
+    input.focus({ preventScroll: true });
+}
+
+function closeMasterSearch(kembaliFokus = false) {
+    if (!masterSearchOpen) return;
+    const type = masterSearchOpen;
+    masterSearchOpen = null;
+    document.getElementById(`master-search-panel-${type}`)?.classList.add('hidden');
+    if (kembaliFokus) document.getElementById(MASTER_SELECTS[type])?.focus({ preventScroll: true });
+}
+
+function renderMasterSearch(type) {
+    const select = document.getElementById(MASTER_SELECTS[type]);
+    const input = document.getElementById(`master-search-input-${type}`);
+    const list = document.getElementById(`master-search-list-${type}`);
+    if (!select || !input || !list) return;
+
+    const kata = masterSearchText(input.value).split(' ').filter(Boolean);
+    const cocok = Array.from(select.options).map((o) => o.value)
+        .filter((nama) => nama && kata.every((k) => masterSearchText(nama).includes(k)));
+    // Nama yang kata-katanya berawalan ketikan didahulukan: "ru" → PT RUTAN sebelum PT PURA BARUTAMA
+    const awalKata = (nama) => kata.every((k) => ` ${masterSearchText(nama)}`.includes(` ${k}`));
+    if (kata.length) cocok.sort((a, b) => awalKata(b) - awalKata(a));
+
+    list.innerHTML = '';
+    const tambahBaris = (teks, kelas, aksi) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.tabIndex = -1;
+        btn.setAttribute('role', 'option');
+        btn.className = `w-full text-left px-2.5 py-2 rounded-lg text-xs hover:bg-slate-100 ${kelas}`;
+        btn.textContent = teks;
+        btn.addEventListener('click', aksi);
+        list.appendChild(btn);
+        return btn;
+    };
+
+    if (select.value && !kata.length) tambahBaris('Kosongkan pilihan', 'text-slate-500', () => pilihMaster(type, ''));
+    let terpilih = -1;
+    cocok.forEach((nama) => {
+        const aktif = nama === select.value;
+        const btn = tambahBaris(nama, aktif ? 'font-bold text-[#0e5935]' : 'text-slate-700', () => pilihMaster(type, nama));
+        btn.setAttribute('aria-selected', aktif ? 'true' : 'false');
+        if (aktif) terpilih = list.children.length - 1;
+    });
+    if (!cocok.length) {
+        const info = document.createElement('p');
+        info.className = 'px-2.5 py-2 text-xs text-slate-500';
+        info.textContent = kata.length ? 'Tidak ditemukan.' : 'Daftar masih kosong.';
+        list.appendChild(info);
+        const ketikan = input.value.trim();
+        if (ketikan) {
+            tambahBaris(`+ Tambah "${ketikan.toUpperCase()}"`, 'font-semibold text-[#0e5935]', () => {
+                closeMasterSearch();
+                toggleMasterAdd(type, true);
+                const baru = document.getElementById(`master-add-input-${type}`);
+                if (baru) baru.value = ketikan;
+            });
+        }
+    }
+    // Saat mencari, hasil pertama siap dipilih dengan Enter
+    setMasterSearchActive(type, kata.length ? 0 : terpilih);
+}
+
+function setMasterSearchActive(type, index) {
+    const items = document.querySelectorAll(`#master-search-list-${type} button`);
+    masterSearchActive = items.length ? Math.min(index, items.length - 1) : -1;
+    items.forEach((btn, i) => btn.classList.toggle('bg-slate-100', i === masterSearchActive));
+    items[masterSearchActive]?.scrollIntoView({ block: 'nearest' });
+}
+
+function pilihMaster(type, nama) {
+    const select = document.getElementById(MASTER_SELECTS[type]);
+    if (!select) return;
+    select.value = nama;
+    closeMasterSearch(true);
+    // Memicu penyimpanan draf dan menghapus tanda merah validasi
+    select.dispatchEvent(new Event('input', { bubbles: true }));
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function initMasterSearch() {
+    Object.entries(MASTER_SELECTS).forEach(([type, id]) => {
+        const select = document.getElementById(id);
+        const input = document.getElementById(`master-search-input-${type}`);
+        if (!select || !input) return;
+
+        select.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            const huruf = e.key.length === 1 && e.key !== ' ';
+            if (!huruf && !['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+            e.preventDefault();
+            toggleMasterSearch(type, huruf ? e.key : '');
+        });
+        input.addEventListener('input', (e) => {
+            e.stopPropagation();
+            renderMasterSearch(type);
+        });
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                setMasterSearchActive(type, Math.max(0, masterSearchActive + (e.key === 'ArrowDown' ? 1 : -1)));
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                document.querySelectorAll(`#master-search-list-${type} button`)[masterSearchActive]?.click();
+            } else if (e.key === 'Escape') {
+                // Hanya menutup pencarian, bukan formnya
+                e.preventDefault();
+                e.stopPropagation();
+                closeMasterSearch(true);
+            } else if (e.key === 'Tab') {
+                closeMasterSearch(true);
+            }
+        });
+    });
+    document.addEventListener('pointerdown', (e) => {
+        if (!masterSearchOpen) return;
+        const wadah = document.getElementById(`master-search-panel-${masterSearchOpen}`)?.parentElement;
+        if (wadah && !wadah.contains(e.target)) closeMasterSearch();
+    });
+}
+
+document.addEventListener('DOMContentLoaded', initMasterSearch);
+
 function prepareMasterSelects(supplier, alat) {
+    closeMasterSearch();
     toggleMasterAdd('supplier', false);
     toggleMasterAdd('alat', false);
     fillMasterSelect('supplier', supplier);
@@ -2619,6 +2800,18 @@ function renderDetailDobel(row) {
             + `Yang tampil di sini adalah baris ${row._row_index}; ubah atau hapus dari sini hanya mengenai baris ini. `
             + `Rapikan baris yang dobel: hapus yang ganda atau perbaiki nomornya.`;
     }
+}
+
+// Pengingat di modal detail: kolom yang masih harus disusulkan
+function renderDetailBelumLengkap(row) {
+    const box = document.getElementById('detail-belum-lengkap-box');
+    if (!box) return;
+    const kosong = row._belum_lengkap || [];
+    box.classList.toggle('hidden', kosong.length === 0);
+    if (!kosong.length) return;
+    document.getElementById('detail-belum-lengkap-text').innerText = `Belum diisi: ${kosong.join(', ')}. `
+        + (isEditorUser() ? 'Klik Ubah untuk melengkapi. ' : '')
+        + 'Semua kolom ini wajib terisi sebelum berkas ditandai SP2D.';
 }
 
 // Daftar berkas dobel di atas tabel; klik nomornya untuk mencari berkas tersebut

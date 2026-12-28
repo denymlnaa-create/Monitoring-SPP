@@ -33,6 +33,15 @@
                 <p class="mt-1.5 text-slate-800 leading-relaxed" id="detail-dobel-text"></p>
             </div>
 
+            <!-- Kolom yang masih harus dilengkapi -->
+            <div id="detail-belum-lengkap-box" class="hidden p-3.5 rounded-xl border border-sky-200 bg-sky-50">
+                <div class="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-sky-700">
+                    <i class="fa-regular fa-pen-to-square"></i>
+                    <span>Belum lengkap</span>
+                </div>
+                <p class="mt-1.5 text-slate-800 leading-relaxed" id="detail-belum-lengkap-text"></p>
+            </div>
+
             <!-- Catatan berkas (alasan ditolak / tertunda) -->
             <div id="detail-catatan-box" class="hidden p-3.5 rounded-xl border border-amber-200 bg-amber-50/60">
                 <div class="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-800" id="detail-catatan-title">

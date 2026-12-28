@@ -287,7 +287,9 @@ class SPPController extends Controller
             } elseif ($kontrak !== ''
                 && SppKey::normalKontrak($row['nomor_kontrak'] ?? '') === $kontrak
                 && $this->parseCurrency($row['nilai_tagihan'] ?? '') === $tagihan) {
-                $hasil[] = 'Kontrak ' . trim((string) $row['nomor_kontrak']) . " sudah punya berkas dengan nilai tagihan sama di baris {$baris} "
+                $hasil[] = 'Kontrak ' . trim((string) $row['nomor_kontrak'])
+                    . ($tagihan > 0 ? ' sudah punya berkas dengan nilai tagihan sama' : ' sudah punya berkas yang nilai tagihannya juga masih kosong')
+                    . " di baris {$baris} "
                     . '(NO SPP ' . ($noLain !== '' ? $noLain : 'kosong') . ').';
             }
         }
@@ -519,6 +521,8 @@ class SPPController extends Controller
                 $rows[$rowIdx]['_tahap_aktif'] = $activeStage;
                 $rows[$rowIdx]['_hari_di_tahap'] = $daysInStage;
                 $rows[$rowIdx]['_tertahan'] = $isTertahan;
+                // Kolom yang masih harus disusulkan; berkas SP2D/ditolak sudah selesai, tidak perlu diingatkan
+                $rows[$rowIdx]['_belum_lengkap'] = ($isSP2D || $isDitolak) ? [] : array_values(SppRules::belumLengkap($row));
             }
 
             // Berkas dengan kunci (NO SPP / nomor BA) yang sama di lebih dari satu baris
@@ -690,10 +694,12 @@ class SPPController extends Controller
                 "Menambah berkas SPP '{$noSpp}'"
             );
 
-            return response()->json([
-                'success' => true,
-                'message' => "Berkas SPP '{$noSpp}' berhasil ditambahkan ke Google Sheets.",
-            ], 201);
+            $message = "Berkas SPP '{$noSpp}' berhasil ditambahkan ke Google Sheets.";
+            if ($kosong = SppRules::belumLengkap($data)) {
+                $message .= ' Masih perlu dilengkapi: ' . implode(', ', $kosong) . '.';
+            }
+
+            return response()->json(['success' => true, 'message' => $message], 201);
         } catch (YearSheetNotFoundException $e) {
             return $e->render();
         } catch (Exception $e) {

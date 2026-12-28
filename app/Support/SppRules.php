@@ -14,6 +14,15 @@ use Carbon\Carbon;
  */
 class SppRules
 {
+    /** Boleh kosong saat input awal dan dilengkapi kemudian, tapi wajib terisi sebelum berkas ditandai SP2D. */
+    public const KOLOM_MENYUSUL = [
+        'nilai_kontrak' => 'Nilai kontrak',
+        'nilai_tagihan' => 'Nilai tagihan',
+        'jenis_alat'    => 'Jenis alat',
+        'unit'          => 'Jumlah unit',
+        'uraian'        => 'Uraian pembayaran',
+    ];
+
     private const BULAN = [
         'jan' => 1, 'januari' => 1, 'feb' => 2, 'februari' => 2, 'mar' => 3, 'maret' => 3,
         'apr' => 4, 'april' => 4, 'mei' => 5, 'may' => 5, 'jun' => 6, 'juni' => 6,
@@ -21,6 +30,23 @@ class SppRules
         'sep' => 9, 'september' => 9, 'okt' => 10, 'oktober' => 10, 'oct' => 10,
         'nov' => 11, 'november' => 11, 'des' => 12, 'desember' => 12, 'dec' => 12,
     ];
+
+    /**
+     * Kolom menyusul yang masih kosong ("-" dan "Rp 0" dianggap kosong).
+     *
+     * @return array<string, string>  field => label
+     */
+    public static function belumLengkap(array $row): array
+    {
+        return array_filter(self::KOLOM_MENYUSUL, function (string $label, string $field) use ($row): bool {
+            $nilai = trim((string) ($row[$field] ?? ''));
+            if ($nilai === '' || $nilai === '-') {
+                return true;
+            }
+
+            return str_starts_with($field, 'nilai_') && app(GoogleSheetsService::class)->parseCurrency($nilai) <= 0;
+        }, ARRAY_FILTER_USE_BOTH);
+    }
 
     /**
      * @param  array<string, mixed>  $row      Nilai yang berlaku setelah disimpan
@@ -52,6 +78,15 @@ class SppRules
             }
             if ($get('nilai_sp2d') === '' || $money('nilai_sp2d') <= 0) {
                 $errors['nilai_sp2d'] = 'Status SP2D wajib disertai Nilai SP2D lebih dari Rp 0.';
+            }
+        }
+
+        // Kolom yang boleh menyusul harus sudah lengkap saat berkas ditandai SP2D
+        if ($isSp2d) {
+            foreach (self::belumLengkap($row) as $field => $label) {
+                if ($touches(['ket', $field])) {
+                    $errors[$field] ??= "{$label} wajib diisi sebelum berkas ditandai SP2D.";
+                }
             }
         }
 

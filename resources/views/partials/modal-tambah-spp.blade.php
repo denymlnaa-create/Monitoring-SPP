@@ -6,7 +6,7 @@
         <div class="p-5 sm:p-6 pb-4 border-b border-slate-100 flex items-start justify-between">
             <div>
                 <h3 class="text-base sm:text-lg font-extrabold text-slate-900" id="modal-spp-title">Tambah SPP baru</h3>
-                <p class="text-xs text-slate-500 mt-0.5" id="modal-spp-subtitle">Lengkapi data wajib bertanda <span class="text-rose-600 font-bold">*</span> (Supplier, Kontrak, Jenis Alat, Unit, Uraian, Nilai Kontrak &amp; Tagihan). NO SPP boleh kosong bila sudah ada No BAP / BAST / BAPP.</p>
+                <p class="text-xs text-slate-500 mt-0.5" id="modal-spp-subtitle">Cukup isi yang bertanda <span class="text-rose-600 font-bold">*</span>: Supplier, Nomor Kontrak, dan salah satu dari NO SPP / No BAP / BAST / BAPP. Kolom lain bisa dilengkapi kemudian.</p>
             </div>
             <button type="button" onclick="requestCloseModalTambahSPP()" class="text-slate-400 hover:text-slate-600 text-lg p-1">
                 <i class="fa-solid fa-xmark"></i>
@@ -69,10 +69,13 @@
                         <label class="block font-semibold text-slate-700 mb-1">
                             Nama supplier / PT / CV <span class="text-rose-600 font-extrabold">*</span>
                         </label>
+                        <div class="relative">
                         <select id="input_nama_supplier" name="nama_supplier" required
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] bg-white transition">
                             <option value="">— Pilih PT / supplier —</option>
                         </select>
+                        @include('partials.master-cari', ['type' => 'supplier', 'label' => 'nama PT / supplier'])
+                        </div>
                         @include('partials.master-tambah', ['type' => 'supplier', 'label' => 'PT / supplier', 'placeholder' => 'Contoh: PT MAJU JAYA'])
                     </div>
                     <div>
@@ -122,22 +125,25 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Jenis alat / barang <span class="text-rose-600 font-extrabold">*</span>
+                                Jenis alat / barang <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span>
                             </label>
-                            <select id="input_jenis_alat" name="jenis_alat" required
+                            <div class="relative">
+                            <select id="input_jenis_alat" name="jenis_alat"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] bg-white transition">
                                 <option value="">— Pilih jenis alat / barang —</option>
                             </select>
+                            @include('partials.master-cari', ['type' => 'alat', 'label' => 'jenis alat / barang'])
+                            </div>
                             @include('partials.master-tambah', ['type' => 'alat', 'label' => 'jenis alat / barang', 'placeholder' => 'Contoh: COMBINE HARVESTER'])
                         </div>
                         <div>
-                            <label class="block font-semibold text-slate-700 mb-1">Jumlah unit <span class="text-rose-600 font-extrabold">*</span></label>
+                            <label class="block font-semibold text-slate-700 mb-1">Jumlah unit <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span></label>
                             <input type="text" id="input_unit" name="unit" placeholder="Contoh: 30"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
                     <div class="mt-3">
-                        <label class="block font-semibold text-slate-700 mb-1">Uraian pembayaran <span class="text-rose-600 font-extrabold">*</span></label>
+                        <label class="block font-semibold text-slate-700 mb-1">Uraian pembayaran <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span></label>
                         <textarea id="input_uraian" name="uraian" rows="2" placeholder="Uraian singkat keperluan belanja / pengadaan..."
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935]"></textarea>
                     </div>
@@ -153,16 +159,16 @@
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Nilai kontrak <span class="text-rose-600 font-extrabold">*</span>
+                                Nilai kontrak <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span>
                             </label>
-                            <input type="text" id="input_nilai_kontrak" name="nilai_kontrak" data-terbilang required placeholder="Rp 0" oninput="hitungSisaFigma()"
+                            <input type="text" id="input_nilai_kontrak" name="nilai_kontrak" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] font-semibold transition">
                         </div>
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Nilai tagihan / SPM <span class="text-rose-600 font-extrabold">*</span>
+                                Nilai tagihan / SPM <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span>
                             </label>
-                            <input type="text" id="input_nilai_tagihan" name="nilai_tagihan" data-terbilang required placeholder="Rp 0" oninput="hitungSisaFigma()"
+                            <input type="text" id="input_nilai_tagihan" name="nilai_tagihan" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] font-semibold transition">
                         </div>
                         <div>

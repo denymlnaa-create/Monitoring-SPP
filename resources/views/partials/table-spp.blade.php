@@ -90,6 +90,18 @@
                         </span>
                     </button>
 
+                    <button type="button" onclick="setFigmaFilter('belum_lengkap')" id="filter-opt-belum_lengkap"
+                        class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-50 transition mt-0.5">
+                        <span class="flex items-center space-x-2">
+                            <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+                            <span>Belum Lengkap</span>
+                        </span>
+                        <span class="flex items-center space-x-1.5">
+                            <span id="filter-count-belum_lengkap" class="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600">0</span>
+                            <i class="fa-solid fa-check text-[10px] hidden" id="filter-check-belum_lengkap"></i>
+                        </span>
+                    </button>
+
                     <button type="button" onclick="setFigmaFilter('ditolak')" id="filter-opt-ditolak"
                         class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-50 transition mt-0.5">
                         <span class="flex items-center space-x-2">
