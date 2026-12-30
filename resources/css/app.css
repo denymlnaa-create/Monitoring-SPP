@@ -28,3 +28,14 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@media (max-width: 639px) {
+    #spp-form-tabs > button {
+        flex-direction: column;
+        gap: 4px;
+        padding-bottom: 8px;
+    }
+    #spp-form-tabs > button > span {
+        margin-left: 0;
+    }
+}

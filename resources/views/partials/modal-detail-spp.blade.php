@@ -72,6 +72,10 @@
                             </button>
                         </div>
                     </div>
+                    <div id="detail-jenis-kontrak-field">
+                        <span class="text-slate-400 font-semibold block text-[11px]">Jenis Kontrak</span>
+                        <span class="font-semibold text-slate-700 mt-0.5 block" id="detail-jenis-kontrak">-</span>
+                    </div>
                     <div>
                         <span class="text-slate-400 font-semibold block text-[11px]">Jenis Alat / Barang</span>
                         <span class="font-semibold text-slate-700 mt-0.5 block" id="detail-alat">-</span>
@@ -258,6 +262,7 @@
                         <input type="text" id="quick-sp2d-nilai" data-terbilang placeholder="Rp 0" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] font-semibold">
                     </div>
                 </div>
+                <p id="quick-sp2d-info" class="text-[11px] text-slate-600"></p>
                 <div class="flex justify-end">
                     <button type="button" id="btn-quick-sp2d" onclick="quickMarkSP2D()" class="px-3.5 py-1.5 bg-[#0e5935] hover:bg-[#0b4d2c] text-white font-bold rounded-lg text-[11px] transition flex items-center space-x-1.5 shadow-2xs">
                         <i class="fa-solid fa-circle-check text-xs"></i>

@@ -3,7 +3,7 @@
 namespace App\Support;
 
 use App\Services\GoogleSheetsService;
-use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 
 /**
  * Aturan antar-kolom berkas SPP (mis. tagihan ≤ kontrak, status SP2D wajib disertai data SP2D).
@@ -21,14 +21,6 @@ class SppRules
         'jenis_alat'    => 'Jenis alat',
         'unit'          => 'Jumlah unit',
         'uraian'        => 'Uraian pembayaran',
-    ];
-
-    private const BULAN = [
-        'jan' => 1, 'januari' => 1, 'feb' => 2, 'februari' => 2, 'mar' => 3, 'maret' => 3,
-        'apr' => 4, 'april' => 4, 'mei' => 5, 'may' => 5, 'jun' => 6, 'juni' => 6,
-        'jul' => 7, 'juli' => 7, 'agu' => 8, 'agt' => 8, 'agustus' => 8, 'aug' => 8,
-        'sep' => 9, 'september' => 9, 'okt' => 10, 'oktober' => 10, 'oct' => 10,
-        'nov' => 11, 'november' => 11, 'des' => 12, 'desember' => 12, 'dec' => 12,
     ];
 
     /**
@@ -73,8 +65,8 @@ class SppRules
             if ($get('no_sp2d') === '') {
                 $errors['no_sp2d'] = 'Status SP2D wajib disertai Nomor SP2D.';
             }
-            if ($get('tgl_sp2d') === '') {
-                $errors['tgl_sp2d'] = 'Status SP2D wajib disertai Tanggal SP2D.';
+            if (!self::parseDate($get('tgl_sp2d'))) {
+                $errors['tgl_sp2d'] = 'Status SP2D wajib disertai Tanggal SP2D yang valid.';
             }
             if ($get('nilai_sp2d') === '' || $money('nilai_sp2d') <= 0) {
                 $errors['nilai_sp2d'] = 'Status SP2D wajib disertai Nilai SP2D lebih dari Rp 0.';
@@ -101,6 +93,12 @@ class SppRules
         if ($touches(['tgl_mulai', 'tgl_selesai'])) {
             $mulai = self::parseDate($get('tgl_mulai'));
             $selesai = self::parseDate($get('tgl_selesai'));
+            if ($touches(['tgl_mulai']) && $get('tgl_mulai') !== '' && !$mulai) {
+                $errors['tgl_mulai'] = 'Tanggal mulai kontrak tidak valid.';
+            }
+            if ($touches(['tgl_selesai']) && $get('tgl_selesai') !== '' && !$selesai) {
+                $errors['tgl_selesai'] = 'Tanggal selesai kontrak tidak valid.';
+            }
             if ($mulai && $selesai && $selesai->lt($mulai)) {
                 $errors['tgl_selesai'] = 'Tanggal selesai kontrak tidak boleh sebelum tanggal mulai.';
             }
@@ -122,28 +120,9 @@ class SppRules
      * Baca tanggal format web (2026-04-23) maupun format yang ada di sheet
      * (23/04/2026, "04 Mei 2026", "14-Apr-26"). Null bila tidak dikenali.
      */
-    public static function parseDate(string $value): ?Carbon
+    public static function parseDate(string $value): ?CarbonImmutable
     {
-        $value = trim($value);
-        if ($value === '') {
-            return null;
-        }
-
-        if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})/', $value, $m)) {
-            [$y, $mo, $d] = [(int) $m[1], (int) $m[2], (int) $m[3]];
-        } elseif (preg_match('/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/', $value, $m)) {
-            [$d, $mo, $y] = [(int) $m[1], (int) $m[2], (int) $m[3]];
-        } elseif (preg_match('/^(\d{1,2})[\s\-]+([a-z]+)[\s\-]+(\d{2,4})$/i', $value, $m)
-            && isset(self::BULAN[strtolower($m[2])])) {
-            [$d, $mo, $y] = [(int) $m[1], self::BULAN[strtolower($m[2])], (int) $m[3]];
-            if ($y < 100) {
-                $y += 2000;
-            }
-        } else {
-            return null;
-        }
-
-        return checkdate($mo, $d, $y) ? Carbon::create($y, $mo, $d)->startOfDay() : null;
+        return TanggalIndonesia::parse($value);
     }
 
     public static function response(array $errors): \Illuminate\Http\JsonResponse

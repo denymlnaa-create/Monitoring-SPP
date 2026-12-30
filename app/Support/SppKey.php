@@ -22,7 +22,7 @@ class SppKey
 
     private const BA_PATTERN = '/^(BAP|BAST|BAPP): (.+)$/s';
 
-    /** Kunci berkas dari satu baris (array kolom 36). String kosong bila tak punya pengenal sama sekali. */
+    /** Kunci berkas dari satu baris. String kosong bila tak punya pengenal sama sekali. */
     public static function of(array $row): string
     {
         $noSpp = trim((string) ($row['no_spp'] ?? ''));
@@ -86,7 +86,7 @@ class SppKey
     }
 
     /**
-     * Sidik jari isi 36 kolom satu baris. Berkas tanpa kunci unik (tanpa NO SPP/BA, atau nomornya dobel)
+     * Sidik jari seluruh kolom satu baris. Berkas tanpa kunci unik (tanpa NO SPP/BA, atau nomornya dobel)
      * diubah lewat nomor barisnya; sidik jari memastikan baris itu belum bergeser atau diubah orang lain.
      */
     public static function sidik(array $row): string

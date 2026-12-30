@@ -19,8 +19,8 @@
             <button type="button" onclick="discardSppDraft()" class="font-semibold text-amber-900 underline hover:no-underline whitespace-nowrap">Kosongkan form</button>
         </div>
 
-        <div class="px-5 sm:px-6 pt-3 pb-0 border-b border-slate-200 bg-white">
-            <div class="flex items-center space-x-4 sm:space-x-8 text-xs font-semibold overflow-x-auto">
+        <div class="px-2 sm:px-6 pt-3 pb-0 border-b border-slate-200 bg-white">
+            <div id="spp-form-tabs" class="grid grid-cols-[1fr_1.2fr_1.4fr_0.8fr] sm:flex items-center sm:space-x-8 text-[11px] sm:text-xs font-semibold">
                 
                 <!-- Tab 1: Kontrak  -->
                 <button type="button" onclick="setFigmaTab(1)" id="figma-tab-btn-1" class="pb-3 border-b-2 border-[#0e5935] text-[#0e5935] font-bold flex items-center space-x-2 transition whitespace-nowrap">
@@ -85,6 +85,20 @@
                         <input type="text" id="input_nomor_kontrak" name="nomor_kontrak" required placeholder="Contoh: EP-01HJF..."
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] transition">
                     </div>
+                </div>
+
+                <div id="jenis-kontrak-field">
+                    <label for="input_jenis_kontrak" class="block font-semibold text-slate-700 mb-1">
+                        Jenis kontrak <span class="text-[10px] font-normal text-slate-400">(opsional)</span>
+                    </label>
+                    <div class="relative">
+                        <select id="input_jenis_kontrak" name="jenis_kontrak"
+                            class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] bg-white transition">
+                            <option value="">— Pilih jenis kontrak —</option>
+                        </select>
+                        @include('partials.master-cari', ['type' => 'kontrak', 'label' => 'jenis kontrak'])
+                    </div>
+                    @include('partials.master-tambah', ['type' => 'kontrak', 'label' => 'jenis kontrak', 'placeholder' => 'Contoh: Kontrak Payung'])
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -183,24 +197,52 @@
 
                 <!-- Seksi 2: PAJAK & POTONGAN -->
                 <div>
-                    <h4 class="text-[11px] font-extrabold text-[#0e5935] uppercase tracking-wider mb-2">PAJAK & POTONGAN</h4>
+                    <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+                        <h4 class="text-[11px] font-extrabold text-[#0e5935] uppercase tracking-wider">PAJAK &amp; POTONGAN</h4>
+                        <button type="button" onclick="pakaiContohPajak()" class="text-[11px] font-semibold text-[#0e5935] hover:underline">
+                            <i class="fa-solid fa-calculator"></i> Pakai contoh 2026 (PPN 11% dan PPh 1,5%)
+                        </button>
+                    </div>
+                    <p class="text-[11px] text-slate-500 mb-2">Nilai tagihan sudah termasuk pajak. Isi 0 jika tidak ada potongan.</p>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        @foreach (['ppn' => 'PPN', 'pph' => 'PPh'] as $jenis => $label)
+                            <div class="min-w-0">
+                                <div class="flex items-center justify-between gap-2 mb-1">
+                                    <label class="font-semibold text-slate-700" for="input_{{ $jenis }}">{{ $label }}</label>
+                                    <select id="input_tarif_{{ $jenis }}" name="tarif_{{ $jenis }}" aria-label="Tarif {{ $label }}"
+                                        class="px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white">
+                                        <option value="">Manual</option>
+                                    </select>
+                                </div>
+                                <input type="text" id="input_{{ $jenis }}" name="{{ $jenis }}" data-terbilang placeholder="Rp 0"
+                                    class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none">
+                                <button type="button" id="master-add-btn-{{ $jenis }}" onclick="toggleMasterAdd('{{ $jenis }}', true)"
+                                    class="mt-1 text-[11px] font-semibold text-[#0e5935] hover:underline">+ Tambah tarif {{ $label }}</button>
+                            </div>
+                        @endforeach
                         <div>
-                            <label class="block font-semibold text-slate-700 mb-1">PPN</label>
-                            <input type="text" id="input_ppn" name="ppn" data-terbilang placeholder="Rp 0" class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none">
-                        </div>
-                        <div>
-                            <label class="block font-semibold text-slate-700 mb-1">PPH</label>
-                            <input type="text" id="input_pph" name="pph" data-terbilang placeholder="Rp 0" class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none">
-                        </div>
-                        <div>
-                            <div class="flex items-center justify-between mb-1">
-                                <label class="block font-semibold text-slate-700">Denda</label>
+                            <div class="flex items-center justify-between mb-1 h-8">
+                                <label for="input_denda" class="block font-semibold text-slate-700">Denda</label>
                                 <span class="text-[10px] text-slate-400">Jika ada keterlambatan</span>
                             </div>
                             <input type="text" id="input_denda" name="denda" data-terbilang placeholder="Rp 0" class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none">
                         </div>
                     </div>
+                    <p id="pajak-info" class="text-[11px] mt-1 text-slate-500" aria-live="polite"></p>
+                    <p id="pajak-netto" class="text-xs text-[#0e5935] font-bold mt-1" aria-live="polite"></p>
+                    @foreach (['ppn' => 'PPN', 'pph' => 'PPh'] as $jenis => $label)
+                        <div id="master-add-box-{{ $jenis }}" class="hidden mt-1.5 p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <label for="master-add-input-{{ $jenis }}" class="text-xs font-semibold">Tarif {{ $label }} baru (%)</label>
+                                <input id="master-add-input-{{ $jenis }}" type="text" inputmode="decimal" maxlength="8" placeholder="Misal 2,5"
+                                    onkeydown="if (event.key === 'Enter') { event.preventDefault(); saveMasterItem('{{ $jenis }}'); } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); toggleMasterAdd('{{ $jenis }}', false); }"
+                                    class="w-24 px-2 py-1.5 border border-slate-300 rounded-lg text-xs">
+                                <button type="button" id="master-add-save-{{ $jenis }}" onclick="saveMasterItem('{{ $jenis }}')"
+                                    class="px-2.5 py-1.5 bg-[#0e5935] text-white rounded-lg text-[11px] font-bold">Simpan dan pakai</button>
+                                <button type="button" onclick="toggleMasterAdd('{{ $jenis }}', false)" class="text-xs text-slate-500">Batal</button>
+                            </div>
+                        </div>
+                    @endforeach
                 </div>
 
                 <!-- Seksi 3: TANGGAL BERKAS -->
@@ -419,9 +461,13 @@
                     </div>
 
                     <div class="mt-3">
-                        <label class="block font-semibold text-slate-700 mb-1">Nilai SP2D (netto)</label>
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                            <label for="input_nilai_sp2d" class="font-semibold text-slate-700">Nilai SP2D (netto)</label>
+                            <button id="hitung-netto" type="button" hidden onclick="gunakanNetto()" class="font-semibold text-[#0e5935] hover:underline">Gunakan hasil hitung</button>
+                        </div>
                         <input type="text" id="input_nilai_sp2d" name="nilai_sp2d" data-terbilang placeholder="Rp 0"
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none font-semibold">
+                        <p id="sp2d-info" class="text-[11px] text-slate-500 mt-1" aria-live="polite"></p>
                     </div>
                 </div>
 

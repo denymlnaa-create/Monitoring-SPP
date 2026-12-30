@@ -166,15 +166,15 @@
                     </p>
                     <ul class="mt-3 text-sm text-slate-600 list-disc pl-5 space-y-1">
                         <li>Data berkas tersimpan di <b>Google Sheets</b> milik bagian keuangan. Dashboard membaca dan menulis ke spreadsheet tersebut, jadi isinya selalu sama.</li>
-                        <li>Data diperbarui otomatis setiap <b>1 menit</b> selama halaman terbuka. Tanda <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Tersinkron dengan Google Sheets</span> di bagian atas bisa diklik untuk memuat ulang saat itu juga.</li>
-                        <li>Setiap tahun anggaran punya datanya sendiri. Pilih tahun lewat tombol <b>Tahun</b> di bagian atas.</li>
+                        <li>Dashboard memeriksa data setiap <b>1 menit</b> saat halaman aktif dan formulir tertutup. Klik tombol segarkan untuk memuat ulang. Jika tertulis <b>Gagal sinkron</b>, data yang terlihat mungkin belum terbaru.</li>
+                        <li>Menu <b>Tahun</b> menampilkan tiga tahun terbaru. Pilih <b>Tahun lainnya</b> untuk mencari tahun lama. Bila tab aktif hilang, periksa tahun pengganti sebelum mengisi berkas.</li>
                     </ul>
                 </section>
 
                 {{-- ===================== 2. PERAN ===================== --}}
                 <section id="peran" class="bab bg-white border border-slate-200 rounded-2xl p-5 sm:p-7">
                     @include('partials.panduan-judul', ['no' => 2, 'judul' => 'Peran & hak akses', 'k' => 'semua', 'badge' => $badge])
-                    <p class="text-sm text-slate-600 mb-3">Setiap akun punya satu peran. Peran ditentukan oleh admin dan tampil di pojok kanan atas, di samping nama Anda.</p>
+                    <p class="text-sm text-slate-600 mb-3">Setiap akun punya satu peran. Peran ditentukan oleh admin. Untuk Admin dan Editor, nama perannya tampil di pojok kanan atas, di bawah nama Anda.</p>
                     <div class="overflow-x-auto">
                         <table class="w-full text-xs border border-slate-200 rounded-xl overflow-hidden">
                             <thead class="bg-slate-50 text-slate-600">
@@ -244,7 +244,7 @@
                     <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
                         <li><b>Tahun</b>: memilih tahun anggaran yang ditampilkan.</li>
                         <li><b>Nilai SP2D</b>: membuka halaman rekap nilai SP2D per perusahaan (bab 7).</li>
-                        <li><b>Tersinkron dengan Google Sheets</b>: klik untuk memuat ulang data.</li>
+                        <li><b>Tersinkron</b> (dengan Google Sheets): klik untuk memuat ulang data.</li>
                         <li>Ikon <i class="fa-solid fa-circle-question text-xs"></i> membuka panduan ini; ikon <i class="fa-solid fa-right-from-bracket text-xs"></i> untuk keluar.</li>
                     </ul>
 
@@ -332,6 +332,10 @@
                     <ol class="langkah space-y-2 text-sm text-slate-600">
                         <li>Klik tombol <b>Nilai SP2D</b> di bilah atas.</li>
                         <li>Bagian atas menampilkan <b>total nilai SP2D</b>, <b>total nilai kontrak</b>, dan <b>persentase realisasi</b> pada tahun terpilih.</li>
+                        <li>Nama seperti "PT. ABC", "ABC", dan "PT ABC TUNDA BAYAR" digabung. CV ABC tetap terpisah dari PT ABC.</li>
+                        <li>Jika satu penyedia mencantumkan nomor dan nilai kontrak yang sama di beberapa berkas, rekap menghitung nilai kontrak sekali. Tagihan dan pencairan tetap dihitung per berkas. Periksa angka pembanding di <b>Rekap sementara</b> bila tiap baris berisi porsi termin.</li>
+                        <li>Jika nominal untuk nomor kontrak yang sama berbeda, rekap menjumlahkan nominal tiap baris dan menandai penyedia untuk diperiksa. Cocokkan dengan kontrak dan adendum sebelum menggunakan angka realisasi.</li>
+                        <li>Berkas berstatus SP2D tanpa nominal pencairan yang valid tetap dihitung sebagai berkas terbit. Total pencairan hanya menjumlahkan nilai SP2D yang valid. Periksa peringatan di bawah kartu ringkasan.</li>
                         <li>Tabel di bawahnya berisi daftar perusahaan. Gunakan kotak <b>Cari nama PT</b> atau tombol <b>Terbesar / Terkecil</b> untuk mengurutkan.</li>
                         <li><b>Klik nama perusahaan</b> untuk melihat rincian berkas SPP dan SP2D perusahaan itu.</li>
                         <li>Klik <b>Dashboard</b> di bilah atas untuk kembali.</li>
@@ -344,7 +348,12 @@
                     <ol class="langkah space-y-2 text-sm text-slate-600">
                         <li>Pastikan <b>tahun</b> di bilah atas sudah benar, lalu klik <b>+ Tambah SPP</b>.</li>
                         <li>Isi formulir yang terdiri dari 4 tab: <b>Kontrak</b>, <b>Keuangan</b>, <b>Alur berkas</b>, dan <b>SP2D</b>. Pindah tab dengan tombol <b>Lanjut</b> atau klik nama tabnya.</li>
-                        <li>Untuk <b>nama PT</b> dan <b>jenis alat</b>, klik kolomnya lalu ketik sebagian nama untuk mencari. Bila tidak ada di daftar, klik <b>Tambah</b>.</li>
+                        <li>Untuk <b>nama PT</b>, <b>jenis alat</b>, dan <b>jenis kontrak</b>, klik kolom lalu ketik sebagian nama untuk mencari. Untuk menambahkan pilihan baru, klik <b>Tambah</b> lalu <b>Simpan</b>. Pilihan baru langsung terpilih dan bisa dipakai lagi.</li>
+                        <li><b>Jenis kontrak</b> boleh dikosongkan. Kolom ini muncul jika judul AK1 di tab tahun yang dipilih adalah <b>JENIS KONTRAK</b>. Saat berkas disimpan, pilihan masuk ke kolom AK.</li>
+                        <li>Di tab <b>Keuangan</b>, isi <b>Nilai tagihan / SPM</b> untuk satu pembayaran. Jika sesuai dengan dokumen, klik <b>Pakai contoh 2026</b> untuk menghitung PPN 11% yang sudah termasuk dalam tagihan dan PPh 1,5% dari nilai setelah PPN dikurangi.</li>
+                        <li>Tagihan sudah termasuk pajak. Pilih tarif PPN dan PPh yang sesuai atau klik <b>Tambah tarif</b>. Nominal otomatis dibulatkan ke rupiah terdekat. Isi 0 jika tidak ada pajak.</li>
+                        <li>Perkiraan SP2D dihitung dari tagihan dikurangi PPN dan PPh. Saat status <b>SP2D</b> dipilih, nilai netto terisi jika potongan lengkap. Sesuaikan dengan dokumen atau klik <b>Gunakan hasil hitung</b> untuk kembali ke perhitungan otomatis.</li>
+                        <li>Periksa nominal sebelum menyimpan. Pilih <b>Manual</b> jika nominal pada dokumen berbeda. PPN masuk ke kolom R dan PPh ke kolom S. Denda tetap diisi manual.</li>
                         <li>Klik <b>Simpan SPP</b>. Berkas langsung tersimpan ke spreadsheet dan muncul paling atas di tabel.</li>
                     </ol>
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">Kolom wajib (bertanda <span class="text-rose-600">*</span>)</h3>
@@ -365,7 +374,7 @@
                         <li><b>Tanggal masuk berkas</b> (tab Alur berkas) yang dikosongkan otomatis diisi tanggal hari ini, sehingga berkas langsung tercatat di tahap 1.</li>
                         <li>Nilai tagihan tidak boleh melebihi nilai kontrak; nilai SP2D tidak boleh melebihi nilai tagihan.</li>
                         <li>Tanggal selesai kontrak tidak boleh sebelum tanggal mulai. Nomor dan tanggal adendum diisi berpasangan.</li>
-                        <li>NO SPP dan No BAP/BAST/BAPP tidak boleh sama dengan berkas lain di tahun yang sama.</li>
+                        <li>NO SPP tidak boleh sama dengan berkas lain di tahun yang sama, begitu juga No BAP/BAST/BAPP yang menjadi pengenal berkas. Begitu diketik, muncul tulisan merah <b>telah dipakai</b> dan berkas tidak bisa disimpan. Bila itu berkas yang sama, lengkapi lewat tombol <b>Ubah</b>.</li>
                         <li>Status <b>SP2D</b> hanya bisa dipilih bila nomor, tanggal, dan nilai SP2D sudah diisi dan berkas sudah lengkap.</li>
                     </ul>
                     <div class="kotak mt-4 p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-800">
@@ -386,8 +395,8 @@
 
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">b. Menandai SP2D terbit</h3>
                     <ol class="langkah space-y-2 text-sm text-slate-600">
-                        <li>Buka detail berkas yang belum SP2D. Bila ada kotak <b>Belum lengkap</b>, lengkapi dulu lewat tombol <b>Ubah</b>.</li>
-                        <li>Di bagian <b>Penerbitan SP2D Cepat</b>, isi <b>Nomor SP2D</b>, <b>Tanggal SP2D</b>, dan <b>Nilai SP2D (netto)</b>.</li>
+                        <li>Buka detail berkas dalam proses. Lengkapi nomor SPP atau nomor BA dan kolom yang masih kosong lewat <b>Ubah</b>. Bila Anda mengubah tanggal tahapan, klik <b>Simpan tahapan</b> terlebih dahulu.</li>
+                        <li>Di bagian <b>Penerbitan SP2D Cepat</b>, isi nomor dan tanggal. Cek nilai netto yang terisi dari nominal tersimpan atau hasil hitung. Jika data pajak belum lengkap, isi nilai sesuai dokumen.</li>
                         <li>Klik <b>Tandai SP2D Terbit</b>. Status berkas berubah menjadi SP2D terbit.</li>
                     </ol>
 
@@ -465,11 +474,11 @@
                     @include('partials.panduan-judul', ['no' => 14, 'judul' => 'Tanya jawab', 'k' => 'semua', 'badge' => $badge])
                     <div class="divide-y divide-slate-100 text-sm">
                         @foreach ([
-                            ['Data tidak muncul atau muncul pesan "Gagal memuat data".', 'Periksa koneksi internet, lalu klik tanda "Tersinkron dengan Google Sheets" atau tombol Coba Lagi. Bila tetap gagal, hubungi admin.'],
+                            ['Data tidak muncul atau muncul pesan "Gagal memuat data".', 'Periksa koneksi internet, lalu klik tanda "Tersinkron" atau tombol Coba Lagi. Bila tetap gagal, hubungi admin.'],
                             ['Muncul pesan "Tab ... belum sesuai format 36 kolom".', 'Tab tahun tersebut di spreadsheet masih memakai susunan lama, sehingga belum bisa ditampilkan agar datanya tidak salah baca. Pilih tahun lain atau hubungi admin.'],
                             ['Muncul pesan "Data tahun ... belum ada di spreadsheet".', 'Tab untuk tahun itu belum dibuat. Admin dapat menambahkannya lewat menu Tambah Tahun Baru.'],
                             ['Kenapa saya tidak melihat tombol Tambah SPP / Ubah / Hapus?', 'Akun Anda berperan Read Only. Hubungi admin bila tugas Anda memerlukan peran Editor.'],
-                            ['Berkas yang baru diisi di spreadsheet belum tampil.', 'Tunggu sekitar 1 menit atau klik tanda "Tersinkron dengan Google Sheets". Pastikan barisnya punya NO SPP atau No BAP/BAST/BAPP.'],
+                            ['Berkas yang baru diisi di spreadsheet belum tampil.', 'Tunggu sekitar 1 menit atau klik tanda "Tersinkron". Pastikan barisnya punya NO SPP atau No BAP/BAST/BAPP.'],
                             ['Saat menyimpan muncul pesan berwarna merah.', 'Baca pesannya: biasanya ada kolom wajib yang kosong, format angka salah, atau nomor sudah dipakai berkas lain. Kolom yang bermasalah ditandai merah.'],
                             ['Muncul pesan "Berkas tidak ditemukan".', 'Berkas mungkin baru dihapus atau nomornya diubah oleh orang lain. Muat ulang halaman.'],
                             ['Diminta login ulang padahal tidak keluar.', 'Sesi berakhir karena halaman terlalu lama dibiarkan. Masuk kembali seperti biasa.'],

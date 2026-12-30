@@ -59,7 +59,7 @@ class TahunSheetTest extends TestCase
         $api = Mockery::mock(\Google\Service\Sheets::class);
         $api->spreadsheets_values = Mockery::mock(SpreadsheetsValues::class);
         $api->spreadsheets_values->shouldReceive('get')->andReturnUsing(function ($id, $range) use ($values) {
-            $rows = str_ends_with($range, 'A1:AJ1') ? array_slice($values, 0, 1) : $values;
+            $rows = str_ends_with($range, 'A1:AK1') ? array_slice($values, 0, 1) : $values;
 
             return new \Google\Service\Sheets\ValueRange(['values' => $rows]);
         });
@@ -68,6 +68,7 @@ class TahunSheetTest extends TestCase
         $sheets = Mockery::mock(GoogleSheetsService::class)->makePartial();
         (new \ReflectionProperty(GoogleSheetsService::class, 'spreadsheetId'))->setValue($sheets, 'dummy');
         $sheets->shouldReceive('getSheetsService')->andReturn($api);
+        $sheets->shouldReceive('listSheetYears')->andReturn([['title' => '2026', 'sheet_id' => 0], ['title' => '2025', 'sheet_id' => 3]]);
         $this->app->instance(GoogleSheetsService::class, $sheets);
 
         return $sheets;
@@ -107,6 +108,41 @@ class TahunSheetTest extends TestCase
         $this->assertCount(1, $rows);
         $this->assertSame(2, $rows[0]['_row_index']);
         $this->assertSame('00155T', $rows[0]['no_spp']);
+    }
+
+    public function test_tab_2026_membaca_ak_tanpa_menganggap_contoh_di_ak2_sebagai_nilai(): void
+    {
+        $baris = array_fill(0, 37, '');
+        $baris[12] = '001';
+        $baris[35] = 'SP2D';
+        $baris[36] = 'Reguler,RPATA,Kontrak Lainnya';
+        $kedua = array_replace($baris, [12 => '002', 36 => 'RPATA']);
+        $this->sheetsWithValues([GoogleSheetsService::HEADERS, $baris, $kedua]);
+        $this->actingAs(User::factory()->create(['role' => 'editor']))->getJson('/api/spp?year=2026')
+            ->assertOk()->assertJsonPath('has_jenis_kontrak', true)
+            ->assertJsonPath('data.0.jenis_kontrak', '')
+            ->assertJsonPath('data.1.jenis_kontrak', 'RPATA')
+            ->assertJsonPath('data.1.ket', 'SP2D');
+    }
+
+    public function test_tab_tanpa_header_jenis_kontrak_tidak_membaca_isi_ak_lain(): void
+    {
+        $header = array_slice(GoogleSheetsService::HEADERS, 0, 36);
+        $baris = array_fill(0, 37, '');
+        $baris[12] = '001';
+        $baris[36] = 'Catatan lain';
+        $this->sheetsWithValues([$header, $baris]);
+        $this->actingAs(User::factory()->create(['role' => 'editor']))->getJson('/api/spp?year=2025')
+            ->assertOk()->assertJsonPath('has_jenis_kontrak', false)->assertJsonPath('data.0.jenis_kontrak', '');
+    }
+
+    public function test_form_dari_tab_sebelumnya_ditolak_sebelum_tulis(): void
+    {
+        $this->sheetsWithValues([GoogleSheetsService::HEADERS]);
+        $this->actingAs(User::factory()->create(['role' => 'editor']))
+            ->withHeader('X-SPP-Tab', '12')->postJson('/api/spp', [
+                'year' => '2026', 'no_spp' => 'A1', 'nama_supplier' => 'PT Uji', 'nomor_kontrak' => 'K1',
+            ])->assertStatus(409)->assertJsonPath('tab_changed', true);
     }
 
     public function test_dropdown_tahun_hanya_tab_bernama_tahun(): void

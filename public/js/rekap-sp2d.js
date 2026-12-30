@@ -2,7 +2,8 @@
 // HALAMAN REKAPITULASI NILAI SP2D PER PERUSAHAAN
 // ==========================================
 let allRekapPt = [];
-let latestMetrics = {};
+let rekapRequestSeq = 0;
+let rekapYear = null;
 let rekapPtSort = 'desc';
 let rekapPtSearchQuery = '';
 let expandedPtKeys = new Set();
@@ -14,6 +15,14 @@ window.onPageReady = () => {
 };
 
 async function loadRekapSp2dData(year) {
+    setSyncStatus('loading');
+    const seq = ++rekapRequestSeq;
+    const stale = () => seq !== rekapRequestSeq || String(year) !== String(currentYear);
+    if (rekapYear !== year) {
+        rekapYear = year;
+        expandedPtKeys.clear();
+        resetRekapSp2d();
+    }
     const refreshIcon = document.getElementById('refresh-icon');
     if (refreshIcon) refreshIcon.classList.add('fa-spin');
 
@@ -30,16 +39,18 @@ async function loadRekapSp2dData(year) {
 
     try {
         const result = await apiFetchJson(`/api/spp?year=${encodeURIComponent(year)}`);
-        if (!result) return;
+        if (stale() || !result) return;
 
         if (result.success && result.metrics) {
+            syncLoaded(result);
             const m = result.metrics;
-            latestMetrics = m;
             allRekapPt = Array.isArray(m.rekap_sp2d_pt) ? m.rekap_sp2d_pt : [];
             updateRekapSp2dSummary(m);
             renderRekapSp2dTable();
-        } else if (tbody) {
-            tbody.innerHTML = `
+        } else {
+            setSyncStatus(result.year_missing ? 'missing' : 'failed');
+            resetRekapSp2d();
+            if (tbody) tbody.innerHTML = `
                 <tr>
                     <td colspan="5" class="text-center py-8 text-amber-600 text-xs font-semibold">
                         ${escapeHtml(result.message || 'Tidak dapat memuat rekap nilai SP2D.')}
@@ -47,7 +58,11 @@ async function loadRekapSp2dData(year) {
                 </tr>
             `;
         }
+        if (result.year_missing) await resolveMissingYear(year);
     } catch (err) {
+        if (stale()) return;
+        setSyncStatus('failed');
+        resetRekapSp2d();
         console.error("Gagal memuat rekap SP2D:", err);
         if (tbody) {
             tbody.innerHTML = `
@@ -63,11 +78,30 @@ async function loadRekapSp2dData(year) {
             `;
         }
     } finally {
-        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+        if (seq === rekapRequestSeq && refreshIcon) refreshIcon.classList.remove('fa-spin');
     }
 }
 
+function resetRekapSp2d() {
+    allRekapPt = [];
+    updateRekapSp2dSummary({});
+    renderRekapSp2dTable();
+}
+
 function updateRekapSp2dSummary(m) {
+    const warning = document.getElementById('rekap-warning');
+    if (warning) {
+        const pesan = [];
+        if (m.kontrak_berulang) {
+            pesan.push(`Pada ${m.kontrak_berulang} kontrak, nilai yang sama muncul di beberapa berkas. Rekap menghitungnya sekali per penyedia dan nomor kontrak. Jika setiap baris memuat porsi termin, total kontrak menjadi ${m.kontrak_per_baris_rp} dan realisasi ${m.realisasi_per_baris_pct}%.`);
+        }
+        if (m.kontrak_berbeda) pesan.push(`Periksa ${m.kontrak_berbeda} kontrak dengan nilai berbeda antartermin. Rekap menjumlahkan setiap barisnya.`);
+        if (m.sp2d_tanpa_nilai) pesan.push(`${m.sp2d_tanpa_nilai} berkas SP2D belum memiliki nilai pencairan yang valid. Nilainya tidak masuk total.`);
+        if (m.baris_nominal_invalid?.length) pesan.push(`Nominal tidak terbaca dan tidak dihitung. Periksa baris ${m.baris_nominal_invalid.join(', ')} di spreadsheet.`);
+        if (m.dobel?.length) pesan.push('Ada nomor berkas ganda. Periksa di Dashboard karena semua baris ikut dihitung.');
+        warning.textContent = pesan.length ? 'Rekap sementara. ' + pesan.join(' ') : '';
+        warning.classList.toggle('hidden', !pesan.length);
+    }
     const totalEl = document.getElementById('sp2d-summary-total');
     const subEl = document.getElementById('sp2d-summary-sub');
     const kontrakEl = document.getElementById('sp2d-summary-kontrak');
@@ -83,11 +117,7 @@ function updateRekapSp2dSummary(m) {
     if (kontrakEl) kontrakEl.innerText = m.total_nilai_kontrak_rp || 'Rp 0';
     if (tagihanEl) tagihanEl.innerText = `Tagihan / SPM: ${m.total_nilai_tagihan_rp || 'Rp 0'}`;
     if (pctEl) pctEl.innerText = `${realisasiPct}%`;
-    if (barEl) {
-        requestAnimationFrame(() => {
-            barEl.style.width = `${Math.min(realisasiPct, 100)}%`;
-        });
-    }
+    if (barEl) barEl.style.width = `${Math.min(realisasiPct, 100)}%`;
     if (ptCountEl) ptCountEl.innerText = `${m.total_pt_sp2d || 0} dari ${m.total_pt || 0} perusahaan telah SP2D`;
 }
 
@@ -144,8 +174,9 @@ function goToDashboardWithPt(ptIdx) {
 function goToDashboardWithSpp(ptIdx, itemIdx) {
     const item = allRekapPt[ptIdx]?.items?.[itemIdx];
     const baseUrl = window.APP_ROUTES?.dashboard || '/';
-    if (!item || !item.no_spp) return;
-    window.location.href = `${baseUrl}?year=${encodeURIComponent(currentYear)}&spp=${encodeURIComponent(item.no_spp)}`;
+    if (!item) return;
+    const params = new URLSearchParams({ year: currentYear, spp: item.key || '', baris: `${item.baris}:${item.sidik}` });
+    window.location.href = `${baseUrl}?${params}`;
 }
 
 function renderRekapSp2dTable() {
@@ -241,6 +272,7 @@ function renderRekapSp2dTable() {
                 </td>
                 <td class="py-3.5 px-4 text-right font-semibold text-slate-700 tabular-nums whitespace-nowrap">
                     ${escapeHtml(pt.total_nilai_kontrak_rp || 'Rp 0')}
+                    ${pt.kontrak_berbeda ? '<div class="text-xs text-amber-700">Periksa nilai kontrak</div>' : ''}
                 </td>
                 <td class="py-3.5 px-5 text-right whitespace-nowrap">
                     <div class="font-extrabold ${hasSp2d ? 'text-[#0e5935]' : 'text-slate-400'} tabular-nums">
@@ -273,19 +305,21 @@ function renderRekapSp2dTable() {
                     ? `SP2D: ${escapeHtml(item.no_sp2d)}${item.tgl_sp2d ? ' (' + escapeHtml(item.tgl_sp2d) + ')' : ''}`
                     : (item.jenis_alat ? escapeHtml(item.jenis_alat) : '-');
                 const sp2dAmtHtml = item.is_sp2d
-                    ? `<span class="font-bold text-[#0e5935] tabular-nums">${escapeHtml(item.nilai_sp2d_rp || 'Rp 0')}</span>`
+                    ? `<span class="font-bold text-[#0e5935] tabular-nums">${item.nilai_sp2d > 0 ? escapeHtml(item.nilai_sp2d_rp) : 'Belum diisi'}</span>`
                     : '<span class="text-slate-400">Belum SP2D</span>';
 
                 itemsHtml += `
                     <div onclick="goToDashboardWithSpp(${idx}, ${itemIdx})"
                         class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200/80 hover:border-emerald-300 hover:bg-emerald-50/40 cursor-pointer transition text-[11px]">
                         <div class="flex flex-wrap items-center gap-2 min-w-0">
-                            <span class="font-extrabold text-slate-900">${escapeHtml(item.no_spp || '-')}</span>
+                            ${String(item.no_spp || '').trim()
+                                ? `<span class="font-extrabold text-slate-900">${escapeHtml(item.no_spp)}</span>`
+                                : `<span class="font-bold text-amber-700">Belum ada NO SPP</span><span class="font-semibold text-slate-600">${escapeHtml(item.key || `baris ${item.baris}`)}</span>`}
                             ${statusBadge}
                             <span class="text-slate-400 truncate">${sp2dMeta}</span>
                         </div>
                         <div class="flex items-center justify-between sm:justify-end gap-4 shrink-0">
-                            <span class="text-slate-400 text-[10px]">Kontrak: <strong class="text-slate-600 tabular-nums">${escapeHtml(item.nilai_kontrak_rp || 'Rp 0')}</strong></span>
+                            <span class="text-slate-400 text-[10px]">Kontrak: <strong class="text-slate-600 tabular-nums">${item.nilai_kontrak > 0 ? escapeHtml(item.nilai_kontrak_rp) : 'Belum diisi'}</strong></span>
                             <span class="whitespace-nowrap">${sp2dAmtHtml}</span>
                         </div>
                     </div>

@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\GoogleSheetsService;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -11,7 +12,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Sinkronisasi dan controller memakai hasil pemeriksaan header tab yang sama per request.
+        $this->app->scoped(GoogleSheetsService::class);
     }
 
     /**

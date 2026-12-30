@@ -67,7 +67,7 @@ class SheetsController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => "Sheet tahun '{$year}' berhasil dibuat dengan 36 header kolom.",
+                'message' => "Sheet tahun '{$year}' berhasil dibuat dengan ".count(GoogleSheetsService::HEADERS)." kolom.",
             ], 201);
         } catch (Exception $e) {
             return $this->sheetsErrorResponse('Gagal membuat sheet', $e);

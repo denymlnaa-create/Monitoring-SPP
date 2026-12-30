@@ -10,7 +10,8 @@ Data berkas SPP tetap disimpan di **Google Sheets** (satu tab per tahun anggaran
 - **Pipeline 7 tahap**: Masuk Berkas → Cek Kelengkapan → Buat SPP → TTD PPK → Berkas Kembali → OTP PPK → Ke SPM, sampai SP2D atau Ditolak.
 - **Tambah, ubah, dan hapus berkas SPP** dengan validasi isian, peringatan data ganda, nilai terbilang, dan draf otomatis supaya isian tidak hilang saat form tertutup.
 - **Rekap nilai SP2D per perusahaan.**
-- **Master data** penyedia (PT/CV) dan jenis alat untuk pilihan dropdown.
+- **Master data** penyedia (PT/CV), jenis alat, jenis kontrak, serta tarif PPN dan PPh untuk pilihan dropdown.
+- **Pajak per tagihan** dapat diisi manual atau dihitung dari tarif. Contoh 2026 menghitung PPN sebesar 11/111 dari tagihan, lalu PPh sebesar 1,5% dari tagihan dikurangi PPN. Hanya nominal yang masuk R dan S. Tarif dan metode hitung disimpan di aplikasi untuk berkas berkunci unik. Berkas lama atau nominal yang tidak cocok dengan pengaturan dibuka dalam mode manual.
 - **Riwayat aktivitas** (khusus Admin): perubahan lewat web langsung tercatat. Perubahan yang diketik langsung di spreadsheet ikut tercatat saat aplikasi memuat data (sinkron), jadi tidak seketika.
 - **Kelola pengguna** dengan tiga peran: Admin, Editor, dan Read Only.
 - **Login** dengan CAPTCHA hitungan.
@@ -95,8 +96,9 @@ Buka `http://localhost:8000`, login sebagai admin, lalu buka `/test-connection` 
 ## Format spreadsheet
 
 - **Satu tab per tahun anggaran**, dengan nama tab berupa angka tahun saja: `2026`, `2027`, dan seterusnya.
-- Setiap tab memakai **36 kolom tetap (A sampai AJ)** dengan urutan header yang sama persis seperti di `GoogleSheetsService::HEADERS`. Jika header tidak cocok, aplikasi menolak membaca tab tersebut supaya data tidak tertukar kolom.
-- Setiap berkas dikenali dari kolom **NO SPP/SPM** (kolom M).
+- Setiap tab memakai **36 kolom wajib (A sampai AJ)**. Aplikasi memeriksa urutan judul B sampai AJ sesuai `GoogleSheetsService::HEADERS` agar data tidak tertukar.
+- Jika AK1 berjudul **JENIS KONTRAK**, aplikasi menampilkan dropdown opsional dan menyimpan pilihan berkas di AK. Daftar pilihan disimpan di database aplikasi. Tab baru menyertakan kolom ini. Tab lama tanpa judul tersebut tetap bisa dipakai dan kolom AK tidak disentuh.
+- Pengenal utama berkas adalah **NO SPP/SPM** di M. Jika belum terbit, aplikasi memakai BAP, BAST, atau BAPP. Petunjuk operasional ada di [Panduan singkat unit](docs/PANDUAN-UNIT.md).
 - Kolom **KET** berisi `SP2D` jika sudah selesai, `DITOLAK` jika ditolak, atau kosong jika masih diproses.
 - Tab tahun baru dibuat Admin dari aplikasi, bukan dibuat otomatis.
 
@@ -137,7 +139,7 @@ Kode tidak perlu diubah. Cukup:
 2. Pastikan spreadsheet sudah di-*share* ke email service account yang dipakai.
 3. Jalankan `php artisan config:clear`, lalu cek lewat `/test-connection`.
 
-Jika berpindah ke spreadsheet dengan isi yang berbeda, kosongkan tabel `spp_records` terlebih dahulu. Tujuannya agar riwayat aktivitas tidak penuh dengan catatan hapus/tambah palsu.
+Pergantian akun untuk spreadsheet yang sama tidak perlu mengosongkan database. Saat identitas spreadsheet atau tab tahun berganti, aplikasi menandai catatan lama di kolom `versi_lama` agar tidak terpasang di berkas baru yang nomornya sama. Jalankan `php artisan migrate` pada instalasi lain sebelum memakai versi ini.
 
 ## Pengujian
 

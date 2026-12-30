@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\JenisAlat;
+use App\Models\JenisKontrak;
 use App\Models\SppRecord;
 use App\Models\Supplier;
+use App\Models\TarifPajak;
 use App\Services\ActivityLogger;
 use App\Services\GoogleSheetsService;
 use Illuminate\Http\JsonResponse;
@@ -13,7 +15,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Daftar pilihan dropdown di form SPP: nama PT / supplier dan jenis alat / barang.
+ * Daftar pilihan dropdown di form SPP: nama PT / supplier, jenis alat dan jenis kontrak.
  *
  * - PT: dropdown dimulai kosong; PT masuk daftar saat pertama kali ditambahkan lewat tombol "Tambah".
  * - Jenis alat: daftar tetap (sama dengan dropdown kolom JENIS ALAT di spreadsheet); alat baru
@@ -32,13 +34,13 @@ class MasterDataController extends Controller
             'success' => true,
             'suppliers' => Supplier::where('tampil_di_pilihan', true)->orderBy('nama')->pluck('nama'),
             'alat' => JenisAlat::orderBy('nama')->pluck('nama'),
+            'kontrak' => JenisKontrak::orderBy('id')->pluck('nama'),
+            'tarif' => TarifPajak::pilihan(),
         ]);
     }
 
     public function store(Request $request, string $type): JsonResponse
     {
-        abort_unless(in_array($type, ['supplier', 'alat'], true), 404);
-
         $validated = $request->validate([
             'nama' => 'required|string|max:255',
         ], [
@@ -51,7 +53,47 @@ class MasterDataController extends Controller
             return response()->json(['success' => false, 'message' => 'Nama wajib diisi.'], 422);
         }
 
-        return $type === 'supplier' ? $this->storeSupplier($nama) : $this->storeAlat($nama);
+        return match ($type) {
+            'ppn', 'pph' => $this->storeTarif($type, $nama),
+            'supplier' => $this->storeSupplier($nama),
+            'alat' => $this->storeAlat($nama),
+            'kontrak' => $this->storeKontrak($nama),
+            default => abort(404),
+        };
+    }
+
+    protected function storeTarif(string $jenis, string $nama): JsonResponse
+    {
+        $angka = str_replace(',', '.', $nama);
+        if (!preg_match('/^\d{1,3}(?:\.\d{1,4})?$/D', $angka) || (float) $angka > 100) {
+            return response()->json(['success' => false, 'message' => 'Isi tarif 0 sampai 100 dengan maksimal 4 angka desimal, misalnya 1,5.'], 422);
+        }
+
+        $persen = (string) (float) $angka;
+        $tarif = TarifPajak::firstOrCreate(compact('jenis', 'persen'));
+        $label = ($jenis === 'ppn' ? 'PPN ' : 'PPh ').str_replace('.', ',', $persen).'%';
+        if (!$tarif->wasRecentlyCreated) {
+            return $this->alreadyExists($persen);
+        }
+
+        $this->logCreated('tarif pajak', $label);
+
+        return $this->created($persen, "{$label} ditambahkan dan langsung dipilih.");
+    }
+
+    protected function storeKontrak(string $nama): JsonResponse
+    {
+        $kontrak = JenisKontrak::firstOrCreate(
+            ['nama_normalized' => mb_strtolower($nama, 'UTF-8')],
+            ['nama' => $nama]
+        );
+        if (!$kontrak->wasRecentlyCreated) {
+            return $this->alreadyExists($kontrak->nama);
+        }
+
+        $this->logCreated('jenis kontrak', $kontrak->nama);
+
+        return $this->created($kontrak->nama, "'{$kontrak->nama}' ditambahkan ke daftar jenis kontrak.");
     }
 
     protected function storeSupplier(string $nama): JsonResponse

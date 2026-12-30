@@ -10,6 +10,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class SppRecord extends Model
 {
+    protected static function booted(): void
+    {
+        static::addGlobalScope('tab_aktif', fn ($query) => $query->where('spp_records.versi_lama', 0));
+    }
+
     protected $fillable = [
         'tahun',
         'no_spp',
@@ -25,6 +30,7 @@ class SppRecord extends Model
         'tahap',
         'row_index',
         'data',
+        'pengaturan_pajak',
         'synced_at',
     ];
 
@@ -32,6 +38,7 @@ class SppRecord extends Model
     {
         return [
             'data' => 'array',
+            'pengaturan_pajak' => 'array',
             'nilai_kontrak' => 'decimal:2',
             'nilai_tagihan' => 'decimal:2',
             'nilai_sp2d' => 'decimal:2',

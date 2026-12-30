@@ -195,7 +195,6 @@
                         class="inline-flex items-center gap-2.5 px-6 py-3 rounded-xl bg-white text-[#0e5935] hover:bg-emerald-50 font-extrabold text-sm shadow-lg shadow-black/20 transition active:scale-[0.98]">
                         Masuk ke dasbor <i class="fa-solid fa-arrow-right text-xs"></i>
                     </button>
-                    <p class="text-[11px] text-emerald-100/70">Akun dibuat oleh admin.</p>
                 </div>
 
                 {{-- Alur 7 tahap --}}

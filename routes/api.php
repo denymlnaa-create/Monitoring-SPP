@@ -30,7 +30,7 @@ Route::middleware('auth')->group(function () {
         Route::put('/spp/{no_spp}', [SPPController::class, 'updateSPP']);
         Route::post('/spp/milestone', [SPPController::class, 'updateMilestone']);
         Route::delete('/spp/{no_spp}', [SPPController::class, 'deleteSPP']);
-        Route::post('/master-data/{type}', [MasterDataController::class, 'store'])->whereIn('type', ['supplier', 'alat']);
+        Route::post('/master-data/{type}', [MasterDataController::class, 'store'])->whereIn('type', ['supplier', 'alat', 'kontrak', 'ppn', 'pph']);
     });
 
     // Akses Penuh Admin (Kelola Akun Pengguna & Tambah Sheet Tahun)

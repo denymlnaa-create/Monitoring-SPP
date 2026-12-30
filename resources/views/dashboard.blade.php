@@ -36,7 +36,7 @@
         @include('partials.modal-kelola-user')
     @endif
 
-    <!-- 4. Modal Detail Berkas SPP (36 Kolom) -->
+    <!-- 4. Modal Detail Berkas SPP -->
     @include('partials.modal-detail-spp')
 
     <!-- 7. Global Toast Notifikasi -->
@@ -45,6 +45,7 @@
     <!-- 8. Konfigurasi Autentikasi & Logika JavaScript Dashboard -->
     @include('partials.auth-config')
     <script src="{{ asset('js/common.js') }}?v={{ filemtime(public_path('js/common.js')) }}"></script>
+    <script src="{{ asset('js/pajak-spp.js') }}?v={{ filemtime(public_path('js/pajak-spp.js')) }}"></script>
     <script src="{{ asset('js/dashboard.js') }}?v={{ filemtime(public_path('js/dashboard.js')) }}"></script>
 </body>
 </html>

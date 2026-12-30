@@ -11,6 +11,7 @@
         };
         window.APP_ROUTES = {
             dashboard: @json(route('dashboard')),
+            panduan: @json(route('panduan')),
             rekapSp2d: @json(route('rekap-sp2d')),
             riwayat: @json(route('riwayat-aktivitas'))
         };

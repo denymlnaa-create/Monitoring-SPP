@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 use App\Services\GoogleSheetsService;
+use App\Support\Rupiah;
 
 class StoreSPPRequest extends FormRequest
 {
@@ -30,7 +31,7 @@ class StoreSPPRequest extends FormRequest
         'nilai_sp2d'    => 'Nilai SP2D',
     ];
 
-    public const CURRENCY_PATTERN = '/^(rp\.?)?\s*\d[\d.\s]*(,\d{1,2})?$/i';
+    public const CURRENCY_PATTERN = Rupiah::INPUT;
 
     /**
      * Determine if the user is authorized to make this request.
@@ -66,6 +67,7 @@ class StoreSPPRequest extends FormRequest
             'no_spp'           => $isUpdate ? 'sometimes|nullable|string' : 'nullable|string|required_without_all:no_bap,no_bast,no_bapp',
             'nama_supplier'    => $coreRule,
             'nomor_kontrak'    => $coreRule,
+            'jenis_kontrak'    => 'nullable|string|max:255',
             'tgl_mulai'        => 'nullable|string',
             'tgl_selesai'      => 'nullable|string',
             'nomor_adendum'    => 'nullable|string',
@@ -75,9 +77,13 @@ class StoreSPPRequest extends FormRequest
             'uraian'           => 'nullable|string',
             'nilai_kontrak'    => 'nullable|string',
             'nilai_tagihan'    => 'nullable|string',
-            'sisa_kontrak'     => 'nullable|string',
             'ppn'              => 'nullable|string',
             'pph'              => 'nullable|string',
+            'pajak'            => 'sometimes|array:metode,ppn,pph',
+            'pajak.metode'     => 'sometimes|in:termasuk',
+            'sp2d_otomatis'    => 'sometimes|boolean',
+            'pajak.ppn'        => ['nullable', 'string', 'regex:/^\d{1,3}(\.\d{1,4})?$/D', 'numeric', 'between:0,100'],
+            'pajak.pph'        => ['nullable', 'string', 'regex:/^\d{1,3}(\.\d{1,4})?$/D', 'numeric', 'between:0,100'],
             'denda'            => 'nullable|string',
             'tgl_spp'          => 'nullable|string',
             'tgl_spm'          => 'nullable|string',
@@ -111,15 +117,21 @@ class StoreSPPRequest extends FormRequest
             $sheets = app(GoogleSheetsService::class);
 
             foreach (self::CURRENCY_FIELDS as $field => $label) {
+                if ($validator->errors()->has($field)) {
+                    continue;
+                }
                 $raw = trim((string) $this->input($field, ''));
-                if ($raw !== '' && !preg_match(self::CURRENCY_PATTERN, $raw)) {
+                if ($raw !== '' && (!preg_match(self::CURRENCY_PATTERN, $raw) || Rupiah::parse($raw) === null)) {
                     $validator->errors()->add($field, "{$label} harus berupa angka, mis. Rp 1.500.000.");
                 }
             }
 
             foreach (self::POSITIVE_CURRENCY_FIELDS as $field => $label) {
+                if ($validator->errors()->has($field)) {
+                    continue;
+                }
                 $raw = trim((string) $this->input($field, ''));
-                if ($raw !== '' && !$validator->errors()->has($field) && $sheets->parseCurrency($raw) <= 0) {
+                if ($raw !== '' && $sheets->parseCurrency($raw) <= 0) {
                     $validator->errors()->add($field, "{$label} harus lebih besar dari Rp 0.");
                 }
             }
@@ -133,6 +145,10 @@ class StoreSPPRequest extends FormRequest
     {
         $messages = [
             'unit.regex' => 'Jumlah unit harus berupa angka bulat, mis. 30.',
+            'jenis_kontrak.max' => 'Jenis kontrak maksimal 255 karakter.',
+            'pajak.metode.*' => 'Tagihan selalu termasuk pajak. Muat ulang formulir untuk menghitung kembali.',
+            'pajak.ppn.*' => 'Tarif PPN harus antara 0 dan 100 persen dengan maksimal 4 angka desimal.',
+            'pajak.pph.*' => 'Tarif PPh harus antara 0 dan 100 persen dengan maksimal 4 angka desimal.',
             'no_spp.required_without_all' => 'Isi NO SPP, atau No BAP / BAST / BAPP bila NO SPP belum ada.',
         ];
         foreach (self::REQUIRED_TEXT_FIELDS as $field => $msg) {

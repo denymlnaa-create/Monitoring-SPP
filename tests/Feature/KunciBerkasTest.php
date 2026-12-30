@@ -266,6 +266,19 @@ class KunciBerkasTest extends TestCase
         $this->assertSame('K-A', SppRecord::where('tahun', '2026')->sole()->nomor_kontrak);
     }
 
+    public function test_tarif_hanya_ikut_ke_nomor_yang_dikoreksi(): void
+    {
+        $rows = [$this->row(['no_spp' => '1747']), $this->row(['no_spp' => '1747'])];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+        $this->actingAs($editor)->putJson('/api/spp/baris-3', [
+            'year' => '2026', 'no_spp' => '1748', 'ppn' => '0', 'pph' => '10',
+            'pajak' => ['metode' => 'termasuk', 'ppn' => '0', 'pph' => '2'],
+        ] + $this->target($editor, 1))->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonMissingPath('data.0._pajak')->assertJsonPath('data.1._pajak.pph', '2');
+    }
+
     public function test_berkas_tanpa_nomor_bisa_dibuka_dan_dilengkapi_lewat_nomor_baris(): void
     {
         $rows = [$this->row(['nomor_kontrak' => 'EP-01'])];
@@ -329,6 +342,120 @@ class KunciBerkasTest extends TestCase
         $this->actingAs($editor)->postJson('/api/spp', $this->payload(['no_spp' => '1921', 'abaikan_peringatan' => true]))
             ->assertCreated();
         $this->assertCount(3, $rows);
+    }
+
+    public function test_berkas_yang_menunggu_no_spp_tidak_bisa_ditambah_lagi(): void
+    {
+        $rows = [
+            $this->row(['no_bap' => 'BAP/01', 'nomor_kontrak' => 'K-X', 'nilai_tagihan' => '']),
+            $this->row(['no_spp' => '00010T', 'no_bap' => 'BAP/02', 'no_bast' => 'BAST/02', 'nomor_kontrak' => 'K-Y', 'nilai_tagihan' => 'Rp 700']),
+        ];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+        $kirim = fn (array $data) => $this->actingAs($editor)->postJson('/api/spp', $this->payload($data));
+
+        // NO SPP baru, tapi No BAP-nya milik berkas yang masih menunggu NO SPP: berkas yang sama
+        $kirim(['no_spp' => '00011T', 'no_bap' => 'bap/01', 'nomor_kontrak' => 'K-Z', 'abaikan_peringatan' => true])
+            ->assertStatus(422)->assertJsonValidationErrors('no_bap');
+        // No BAP milik berkas yang sudah punya NO SPP lain: hanya peringatan
+        $kirim(['no_spp' => '00011T', 'no_bap' => 'BAP/02', 'nomor_kontrak' => 'K-Z'])
+            ->assertStatus(409)->assertJsonPath('perlu_konfirmasi', true);
+        // Kontrak sama dengan berkas proses yang tagihannya masih kosong: peringatan
+        $kirim(['no_spp' => '00011T', 'nomor_kontrak' => 'K-X', 'nilai_tagihan' => 'Rp 400'])
+            ->assertStatus(409)->assertJsonPath('perlu_konfirmasi', true);
+        $this->assertCount(2, $rows);
+        // BAST boleh dipakai bersama; termin lain dengan tagihan berbeda tidak diperingatkan
+        $kirim(['no_spp' => '00011T', 'no_bast' => 'BAST/02', 'nomor_kontrak' => 'K-Y', 'nilai_tagihan' => 'Rp 400'])
+            ->assertCreated();
+    }
+
+    public function test_rekap_menggabungkan_variasi_penulisan_nama_pt(): void
+    {
+        $rows = [];
+        foreach (['PT RUTAN', 'PT. RUTAN', 'Rutan', 'PT RUTAN TUNDA BAYAR', 'RUTAN, PT', 'PT RUTAN JAYA (PLN)'] as $i => $nama) {
+            $rows[] = $this->row(['no_spp' => "A{$i}", 'nama_supplier' => $nama]);
+        }
+        $this->fakeSheets($rows);
+        \App\Models\Supplier::create(['nama' => 'PT RUTAN', 'nama_normalized' => 'pt rutan', 'tampil_di_pilihan' => true]);
+
+        $hasil = $this->actingAs($this->editor())->getJson('/api/spp?year=2026')->assertOk();
+        $this->assertEqualsCanonicalizing(
+            ['PT RUTAN' => 5, 'PT RUTAN JAYA (PLN)' => 1],
+            array_column($hasil->json('metrics.rekap_sp2d_pt'), 'total_berkas', 'nama_supplier')
+        );
+        $this->assertSame('PT RUTAN', $hasil->json('data.1._nama_pt'));
+        $this->assertSame('PT. RUTAN', $hasil->json('data.1.nama_supplier'));
+    }
+
+    public function test_kontrak_satu_penyedia_dengan_dua_termin_dihitung_sekali(): void
+    {
+        $base = ['ket' => 'SP2D', 'nilai_kontrak' => '100.000.000'];
+        $rows = [
+            $this->row($base + ['no_spp' => '1', 'nilai_tagihan' => '40.000.000', 'nilai_sp2d' => '40.000.000']),
+            $this->row($base + ['no_spp' => '2', 'nama_supplier' => 'PT. A', 'nomor_kontrak' => 'k- 1',
+                'nilai_tagihan' => '60.000.000', 'nilai_sp2d' => '60.000.000']),
+        ];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor())->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('metrics.total_nilai_kontrak', 100000000)
+            ->assertJsonPath('metrics.total_nilai_tagihan', 100000000)
+            ->assertJsonPath('metrics.total_sisa_kontrak', 0)
+            ->assertJsonPath('metrics.total_nilai_sp2d', 100000000)
+            ->assertJsonPath('metrics.realisasi_sp2d_pct', 100)
+            ->assertJsonPath('metrics.kontrak_berulang', 1)
+            ->assertJsonPath('metrics.kontrak_per_baris_rp', 'Rp 200.000.000')
+            ->assertJsonPath('metrics.realisasi_per_baris_pct', 50)
+            ->assertJsonPath('metrics.rekap_sp2d_pt.0.realisasi_kontrak_pct', 100)
+            ->assertJsonCount(2, 'metrics.rekap_sp2d_pt.0.items');
+    }
+
+    public function test_pt_dan_cv_terpisah_dan_sp2d_kosong_tidak_diganti_tagihan(): void
+    {
+        $rows = [
+            $this->row(['no_spp' => '1', 'nama_supplier' => 'PT MAJU', 'ket' => 'SP2D']),
+            $this->row(['no_spp' => '2', 'nama_supplier' => 'CV. MAJU', 'ket' => 'SP2D', 'nilai_sp2d' => '400,50']),
+            $this->row(['no_spp' => '3', 'nama_supplier' => 'MAJU, CV', 'nilai_kontrak' => '2.000']),
+            $this->row(['no_spp' => '4', 'nama_supplier' => 'PT MAJU', 'nilai_kontrak' => '1.500.00']),
+        ];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor())->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('metrics.total_pt', 2)
+            ->assertJsonPath('metrics.total_nilai_kontrak', 4000)
+            ->assertJsonPath('metrics.kontrak_berbeda', 1)
+            ->assertJsonPath('metrics.baris_nominal_invalid', [5])
+            ->assertJsonPath('metrics.sp2d_tanpa_nilai', 1)
+            ->assertJsonPath('metrics.total_nilai_sp2d_rp', 'Rp 400,50')
+            ->assertJsonPath('metrics.rekap_sp2d_pt.1.total_nilai_sp2d', 0);
+    }
+
+    public function test_nomor_mirip_ditandai_dan_catatan_ambigu_tidak_bisa_ditimpa(): void
+    {
+        $rows = [$this->row(['no_spp' => '00012 T']), $this->row(['no_spp' => '12T']), $this->row(['no_spp' => '12T'])];
+        $this->fakeSheets($rows);
+        SppCatatan::create(['tahun' => '2026', 'no_spp' => '12T', 'no_spp_key' => '12t', 'catatan' => 'lama']);
+        $this->actingAs($this->editor())->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('metrics.dobel.0.baris', [2, 3, 4])
+            ->assertJsonPath('data.1._catatan', null)
+            ->assertJsonPath('data.2._catatan', null);
+        $this->putJson('/api/spp/baris-3', ['baris' => 3, 'sidik' => SppKey::sidik($rows[1]), 'catatan' => 'baru'])
+            ->assertUnprocessable()->assertJsonValidationErrors('catatan');
+        $this->assertSame('lama', SppCatatan::findFor('2026', '12T')?->catatan);
+    }
+
+    public function test_item_rekap_membawa_penunjuk_berkas_walau_tanpa_no_spp(): void
+    {
+        $rows = [
+            $this->row(['no_spp' => '', 'no_bap' => '03/BAP/2026']),
+            $this->row(['no_spp' => '', 'no_bap' => '', 'no_bast' => '', 'no_bapp' => '']),
+        ];
+        $this->fakeSheets($rows);
+
+        $res = $this->actingAs($this->editor())->getJson('/api/spp?year=2026')->assertOk();
+        $items = $res->json('metrics.rekap_sp2d_pt.0.items');
+
+        $this->assertSame(['BAP: 03/BAP/2026', ''], array_column($items, 'key'));
+        $this->assertSame(array_column($res->json('data'), '_row_index'), array_column($items, 'baris'));
+        $this->assertSame(array_column($res->json('data'), '_sidik'), array_column($items, 'sidik'));
     }
 
     public function test_berkas_diproses_tanpa_tanggal_tahap_dihitung_tahap_1(): void

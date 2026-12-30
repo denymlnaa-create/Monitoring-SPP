@@ -65,6 +65,87 @@ class ValidasiBerkasTest extends TestCase
         return User::factory()->create(['role' => 'editor']);
     }
 
+    public function test_tarif_disimpan_per_berkas_dan_perubahan_manual_sheet_tetap_dihormati(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $opsi = ['metode' => 'termasuk', 'ppn' => '11', 'pph' => '1.5'];
+        $data = $this->payload('A1', [
+            'nilai_kontrak' => '20.000.000', 'nilai_tagihan' => '11.100.000', 'pajak' => $opsi,
+            'ppn' => 'Rp 1.100.000', 'pph' => 'Rp 150.000',
+        ]);
+        $this->postJson('/api/spp', $data)->assertCreated();
+        $this->assertArrayNotHasKey('pajak', $rows['A1']);
+        $this->getJson('/api/spp?year=2026')->assertOk()->assertJsonPath('data.0._pajak.pph', '1.5');
+        $this->putJson('/api/spp/A1', ['uraian' => 'Termin 2'])->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('data.0._pajak.ppn', '11');
+        $this->putJson('/api/spp/A1', ['nilai_tagihan' => '10.000.000', 'pajak' => $opsi])
+            ->assertUnprocessable()->assertJsonValidationErrors('ppn');
+        $this->assertSame('11.100.000', $rows['A1']['nilai_tagihan']);
+        $this->putJson('/api/spp/A1', [
+            'nilai_tagihan' => '10.000.000', 'ppn' => '1.200.000', 'pph' => '200.000',
+            'pajak' => ['metode' => 'belum', 'ppn' => '12', 'pph' => '2'],
+        ])->assertUnprocessable()->assertJsonValidationErrors('pajak.metode');
+        $this->putJson('/api/spp/A1', [
+            'nilai_tagihan' => '11.200.000', 'ppn' => '1.200.000', 'pph' => '200.000',
+            'pajak' => ['metode' => 'termasuk', 'ppn' => '12', 'pph' => '2'],
+        ])->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('data.0._pajak.metode', 'termasuk');
+        $rows['A1']['pph'] = '199.999';
+        $this->getJson('/api/spp?year=2026')->assertJsonMissingPath('data.0._pajak')
+            ->assertJsonPath('data.0.pph', '199.999');
+        $this->putJson('/api/spp/A1', ['pajak' => ['metode' => 'termasuk', 'ppn' => null, 'pph' => null]])->assertOk();
+        $this->assertDatabaseHas('spp_records', ['no_spp_key' => 'a1', 'pengaturan_pajak' => null]);
+    }
+
+    public function test_netto_diperiksa_saat_simpan_dan_sp2d_cepat_termasuk_dua_termin(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $base = ['nilai_kontrak' => '30.000.000', 'nilai_tagihan' => '11.100.000',
+            'ppn' => '1.100.000', 'pph' => '150.000', 'denda' => '100',
+            'pajak' => ['ppn' => '11', 'pph' => '1.5'], 'no_bast' => 'Bersama'];
+        $sp = ['ket' => 'SP2D', 'no_sp2d' => '01', 'tgl_sp2d' => '2026-06-05',
+            'nilai_sp2d' => '9.850.000', 'sp2d_otomatis' => true];
+        $a = $this->payload('A1', $base + $sp + ['no_bap' => 'BAP-1']);
+        $this->postJson('/api/spp', ['nilai_sp2d' => '11.100.000'] + $a)
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai_sp2d');
+        $this->postJson('/api/spp', $a)->assertCreated();
+        $this->postJson('/api/spp', $this->payload('A2', $base + ['no_bap' => 'BAP-2', 'abaikan_peringatan' => true]))->assertCreated();
+        $quick = ['year' => '2026', 'no_spp' => 'A2', 'stage' => 'sp2d', 'is_sp2d' => true, 'no_sp2d' => '02'] + $sp;
+        $this->postJson('/api/spp/milestone', ['nilai_sp2d' => '11.100.000'] + $quick)
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai_sp2d');
+        $this->postJson('/api/spp/milestone', $quick)->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('metrics.total_nilai_sp2d', 19700000)
+            ->assertJsonPath('metrics.total_nilai_kontrak', 30000000);
+        $this->putJson('/api/spp/A1', ['nilai_sp2d' => '9.849.999', 'sp2d_otomatis' => true])->assertUnprocessable();
+        $this->putJson('/api/spp/A1', ['nilai_sp2d' => '9.849.999'])->assertOk();
+        $this->assertSame('9.849.999', $rows['A1']['nilai_sp2d']);
+    }
+
+    public function test_pajak_otomatis_wajib_punya_dasar_dan_tarif_valid_termasuk_nol(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $opsi = ['metode' => 'termasuk', 'ppn' => '0', 'pph' => '1.5'];
+        $data = $this->payload('B1', ['pajak' => $opsi, 'ppn' => 'Rp 0', 'pph' => '8']);
+        foreach (['metode' => 'lain', 'ppn' => '101', 'pph' => '1.59999'] as $key => $val) {
+            $this->postJson('/api/spp', array_replace_recursive($data, ['pajak' => [$key => $val]]))
+                ->assertUnprocessable()->assertJsonValidationErrors('pajak.'.$key);
+        }
+        $this->postJson('/api/spp', ['nilai_tagihan' => ''] + $data)->assertUnprocessable()->assertJsonValidationErrors('nilai_tagihan');
+        $this->postJson('/api/spp', ['pph' => '7'] + $data)->assertUnprocessable()->assertJsonValidationErrors('pph');
+        $this->postJson('/api/spp', ['pajak' => ['metode' => 'termasuk', 'pph' => '1.5'], 'ppn' => ''] + $data)
+            ->assertUnprocessable()->assertJsonValidationErrors('ppn');
+        $this->assertSame([], $rows);
+        $this->postJson('/api/spp', $data)->assertCreated();
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('data.0._pajak.ppn', '0');
+    }
+
     public function test_tagihan_melebihi_kontrak_ditolak_dan_tidak_ditulis(): void
     {
         $rows = [];
@@ -186,8 +267,8 @@ class ValidasiBerkasTest extends TestCase
         $sheets->shouldReceive('getAllRows')->andReturn([]);
         $sisa = array_search('sisa_kontrak', GoogleSheetsService::FIELD_KEYS, true);
 
-        $this->assertSame('', $sheets->mapDataTo36Columns(['no_spp' => 'A1'], '2026')[$sisa]);
-        $this->assertSame('Rp 1.000', $sheets->mapDataTo36Columns(['no_spp' => 'A1', 'nilai_kontrak' => 'Rp 1.000'], '2026')[$sisa]);
+        $this->assertSame('', $sheets->mapDataToColumns(['no_spp' => 'A1'], '2026')[$sisa]);
+        $this->assertSame('Rp 1.000', $sheets->mapDataToColumns(['no_spp' => 'A1', 'nilai_kontrak' => 'Rp 1.000'], '2026')[$sisa]);
     }
 
     public function test_no_spp_diseragamkan_huruf_besar(): void
@@ -274,13 +355,31 @@ class ValidasiBerkasTest extends TestCase
         // Baris nomor 2 sudah dihapus: jumlah baris 2, tapi nomor terbesar 3
         $sheets->shouldReceive('getAllRows')->andReturn([['no_urut' => '1'], ['no_urut' => '3']]);
 
-        $row = $sheets->mapDataTo36Columns(['no_spp' => 'A1'], '2026');
+        $row = $sheets->mapDataToColumns(['no_spp' => 'A1'], '2026');
         $this->assertSame(4, $row[array_search('no_urut', GoogleSheetsService::FIELD_KEYS, true)]);
     }
 
     public function test_test_connection_khusus_admin(): void
     {
         $this->actingAs(User::factory()->create(['role' => 'read_only']))->get('/test-connection')->assertForbidden();
+    }
+
+    public function test_jenis_kontrak_ikut_simpan_edit_dan_riwayat_tanpa_mengubah_jenis_spp(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows)->shouldReceive('hasJenisKontrak')->with('2026')->andReturn(true);
+        $this->actingAs($this->editor())->postJson('/api/spp', $this->payload('A1', [
+            'jenis_kontrak' => 'RPATA', 'jenis_spp' => 'SPP- LS',
+        ]))->assertCreated();
+        $this->getJson('/api/spp?year=2026')->assertOk()->assertJsonPath('data.0.jenis_kontrak', 'RPATA');
+        $this->putJson('/api/spp/A1', ['jenis_kontrak' => 'Kontrak Payung'])->assertOk();
+        $this->assertSame('Kontrak Payung', $rows['A1']['jenis_kontrak']);
+        $this->assertSame('SPP- LS', $rows['A1']['jenis_spp']);
+        $log = \App\Models\ActivityLog::where('action', 'spp_update')->sole();
+        $this->assertSame('RPATA', $log->old_values['jenis_kontrak']);
+        $this->assertSame('Kontrak Payung', $log->new_values['jenis_kontrak']);
+        $this->putJson('/api/spp/A1', ['jenis_kontrak' => ''])->assertOk();
+        $this->assertEmpty($rows['A1']['jenis_kontrak']);
     }
 
     public function test_parse_tanggal_berbagai_format(): void
@@ -291,5 +390,57 @@ class ValidasiBerkasTest extends TestCase
         $this->assertSame('2026-04-23', SppRules::parseDate('2026-04-23')?->toDateString());
         $this->assertNull(SppRules::parseDate('18 April'));
         $this->assertNull(SppRules::parseDate('31 Februari 2026'));
+    }
+
+    public function test_nominal_salah_format_ditolak_di_tambah_ubah_dan_sp2d_cepat(): void
+    {
+        $rows = ['A1' => $this->row('A1', ['nilai_tagihan' => '200.000', 'nilai_kontrak' => '500.000'])];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $invalid = 'Rp 1.500.00';
+        $this->postJson('/api/spp', $this->payload('B2', ['nilai_kontrak' => $invalid]))
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai_kontrak');
+        $this->putJson('/api/spp/A1', ['nilai_tagihan' => $invalid])
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai_tagihan');
+        $this->postJson('/api/spp/milestone', [
+            'no_spp' => 'A1', 'stage' => 'sp2d', 'is_sp2d' => true,
+            'no_sp2d' => '002', 'tgl_sp2d' => '2026-12-01', 'nilai_sp2d' => $invalid,
+        ])->assertUnprocessable()->assertJsonValidationErrors('nilai_sp2d');
+        $this->assertCount(1, $rows);
+        $this->assertSame('200.000', $rows['A1']['nilai_tagihan']);
+    }
+
+    public function test_format_tanggal_sheet_juga_dibandingkan_saat_edit(): void
+    {
+        $rows = ['A1' => $this->row('A1', ['tgl_mulai' => '23-04-2026'])];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor())->putJson('/api/spp/A1', ['tgl_selesai' => '2026-04-01'])
+            ->assertUnprocessable()->assertJsonValidationErrors('tgl_selesai');
+        $this->assertSame('2026-09-21', SppRules::parseDate('21, Sep 2026  084849')?->toDateString());
+    }
+
+    public function test_milestone_tanpa_pengenal_atau_tanpa_perubahan_sp2d_ditolak(): void
+    {
+        $rows = [$this->row('', ['unit' => '2', 'jenis_alat' => 'DRONE', 'uraian' => 'Termin 1'])];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $data = ['year' => '2026', 'baris' => 2, 'sidik' => \App\Support\SppKey::sidik($rows[0]), 'stage' => 'sp2d'];
+        $this->postJson('/api/spp/milestone', $data + ['is_sp2d' => false])
+            ->assertUnprocessable()->assertJsonValidationErrors('is_sp2d');
+        $this->postJson('/api/spp/milestone', $data + [
+            'is_sp2d' => true, 'no_sp2d' => '0012', 'tgl_sp2d' => '2026-12-01', 'nilai_sp2d' => '400',
+        ])->assertUnprocessable()->assertJsonValidationErrors('no_spp');
+        $this->assertSame('', $rows[0]['ket']);
+        $this->assertDatabaseMissing('activity_logs', ['action' => 'spp_milestone']);
+    }
+
+    public function test_nomor_urut_dan_sisa_dari_form_tidak_menimpa_data(): void
+    {
+        $rows = ['A1' => $this->row('A1', ['no_urut' => '1', 'sisa_kontrak' => '500'])];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor())->putJson('/api/spp/A1', ['no_urut' => '555', 'sisa_kontrak' => '0', 'unit' => '2'])->assertOk();
+        $this->assertSame('1', $rows['A1']['no_urut']);
+        $this->assertSame('500', $rows['A1']['sisa_kontrak']);
+        $this->assertSame('2', $rows['A1']['unit']);
     }
 }

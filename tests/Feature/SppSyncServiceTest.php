@@ -83,6 +83,25 @@ class SppSyncServiceTest extends TestCase
         $this->assertSame(4, SppRecord::first()->row_index);
     }
 
+    public function test_tab_dibuat_ulang_tidak_mencampur_catatan_lama_meski_nomor_sama(): void
+    {
+        $sheets = app(GoogleSheetsService::class);
+        $sheets->shouldReceive('getSpreadsheetId')->andReturn('dummy');
+        $sheets->shouldReceive('loadedTabId')->andReturn(0, 99, 99);
+        $sync = $this->sync();
+        $sync->syncYear('2028', [$this->row('A'), $this->row('B', [], 3)]);
+        \App\Models\SppCatatan::create(['tahun' => '2028', 'no_spp' => 'A', 'no_spp_key' => 'a', 'catatan' => 'Lama']);
+        $sync->syncYear('2028', []);
+        $this->assertSame(0, SppRecord::count());
+        $sync->syncYear('2028', [$this->row('A', ['nomor_kontrak' => 'baru'])]);
+        $this->assertSame('baru', SppRecord::sole()->nomor_kontrak);
+        $this->assertNull(\App\Models\SppCatatan::findFor('2028', 'A'));
+        $this->assertSame(3, SppRecord::withoutGlobalScopes()->count());
+        $this->assertSame('Lama', \App\Models\SppCatatan::withoutGlobalScopes()->sole()->catatan);
+        $this->assertSame(1, ActivityLog::where('action', 'sheet_replaced')->count());
+        $this->assertSame(0, ActivityLog::where('action', 'sheet_delete')->count());
+    }
+
     public function test_sheet_terbaca_kosong_tidak_menghapus_salinan(): void
     {
         $this->sync()->syncYear('2026', [$this->row('SPP-1')]);
@@ -112,6 +131,29 @@ class SppSyncServiceTest extends TestCase
         $this->sync()->syncYear('2026', [$new]);
         $this->assertSame(0, ActivityLog::where('action', 'sheet_update')->count());
         $this->assertSame('tahap_3', SppRecord::first()->tahap);
+    }
+
+    public function test_bast_bersama_tidak_memindahkan_catatan_antar_termin(): void
+    {
+        $sync = $this->sync();
+        $sync->syncYear('2026', [$this->row('SPP-1', ['no_bast' => '01/BAST'])]);
+        \App\Models\SppCatatan::create(['tahun' => '2026', 'no_spp' => 'SPP-1', 'no_spp_key' => 'spp-1', 'catatan' => 'Termin satu']);
+        $sync->syncYear('2026', [$this->row('SPP-2', ['no_bast' => '01/BAST'])]);
+        $this->assertNull(\App\Models\SppCatatan::findFor('2026', 'SPP-2'));
+        $this->assertSame('Termin satu', ActivityLog::where('action', 'sheet_delete')->sole()->old_values['catatan']);
+        $sync->syncYear('2026', [$this->row('SPP-2'), $this->row('SPP-1', ['nomor_kontrak' => 'K-Baru'], 3)]);
+        $this->assertNull(\App\Models\SppCatatan::findFor('2026', 'SPP-1'));
+    }
+
+    public function test_gagal_baca_ulang_setelah_edit_tidak_menghapus_salinan(): void
+    {
+        $old = $this->row('SPP-1');
+        $sync = $this->sync();
+        $sync->syncYear('2026', [$old, $this->row('SPP-2', [], 3)]);
+        $sync->recordWebChange('2026', 'spp_update', 'SPP-1', $old, null, 'Ubah berkas');
+        $this->assertDatabaseHas('spp_records', ['no_spp_key' => 'spp-1']);
+        $sync->syncYear('2026', [$this->row('SPP-1', ['unit' => '3']), $this->row('SPP-2', [], 3)]);
+        $this->assertDatabaseMissing('activity_logs', ['action' => 'sheet_create']);
     }
 
     public function test_halaman_riwayat_khusus_admin(): void

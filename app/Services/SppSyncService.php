@@ -6,7 +6,10 @@ use App\Models\JenisAlat;
 use App\Models\SppCatatan;
 use App\Models\SppRecord;
 use App\Support\SppKey;
+use App\Support\PajakSpp;
 use App\Models\Supplier;
+use App\Exceptions\SheetsUserException;
+use App\Exceptions\YearSheetChangedException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -29,27 +32,62 @@ class SppSyncService
     /**
      * Baca semua baris dari Google Sheets lalu sinkronkan salinannya. Mengembalikan baris dari sheet.
      */
-    public function fetchAndSync(string $year): array
+    public function fetchAndSync(string $year, ?string $expectedTab = null): array
     {
         $rows = $this->sheets->getAllRows($year);
+        $tabId = $this->sheets->loadedTabId($year);
+        if ($expectedTab !== null && (string) $tabId !== $expectedTab) {
+            throw new YearSheetChangedException($year);
+        }
         $this->syncYear($year, $rows);
 
         return $rows;
     }
 
     /**
-     * Bandingkan baris sheet dengan salinan di database. Error sinkron tidak menggagalkan tampilan dashboard.
+     * Sinkronkan baris dan identitas tab dalam satu transaksi agar catatan tetap di tab asal.
      */
     public function syncYear(string $year, array $rows): void
     {
+        $tabId = $this->sheets->loadedTabId($year);
         try {
-            // Cegah dua request menyinkronkan tahun yang sama bersamaan (log bisa tercatat ganda)
-            Cache::lock("spp-sync-{$year}", 60)->get(function () use ($year, $rows) {
-                DB::transaction(fn () => $this->doSync($year, $rows));
+            Cache::lock("spp-sync-{$year}", 60)->block(5, function () use ($year, $rows, $tabId) {
+                DB::transaction(function () use ($year, $rows, $tabId) {
+                    if ($tabId !== null) {
+                        $this->checkTabSource($year, $this->sheets->getSpreadsheetId().':'.$tabId);
+                    }
+                    $this->doSync($year, $rows);
+                });
             });
         } catch (Throwable $e) {
             Log::warning("Sinkron salinan SPP tahun {$year} gagal: ".$e->getMessage());
+            if ($tabId !== null) {
+                throw new SheetsUserException("Sinkronisasi tahun {$year} tertunda. Coba lagi sebelum mengubah data.", 0, $e);
+            }
         }
+    }
+
+    // Jika ID tab berganti, tandai baris lama di tempat agar catatan tidak ikut
+    // berpindah ke tab baru yang kebetulan memakai nomor berkas yang sama.
+    private function checkTabSource(string $year, string $source): void
+    {
+        $current = DB::table('spp_tab_versions')->where('tahun', $year)
+            ->whereNull('archived_at')->lockForUpdate()->first();
+        if ($current && $current->sumber === $source) {
+            return;
+        }
+        if ($current) {
+            foreach (['spp_records', 'spp_catatan'] as $table) {
+                DB::table($table)->where('tahun', $year)->where('versi_lama', 0)
+                    ->update(['versi_lama' => $current->id]);
+            }
+            DB::table('spp_tab_versions')->where('id', $current->id)
+                ->update(['archived_at' => now()]);
+            $this->logger->log('sheet_replaced', "Tab {$year} berganti. Catatan lama dipisahkan.", [
+                'tahun' => $year, 'source' => 'sistem', 'subject_key' => $year,
+            ]);
+        }
+        DB::table('spp_tab_versions')->insert(['tahun' => $year, 'sumber' => $source]);
     }
 
     protected function doSync(string $year, array $rows): void
@@ -67,6 +105,16 @@ class SppSyncService
 
         $isInitial = $mirror->isEmpty();
 
+        // BA hanya dapat mengidentifikasi perpindahan bila dipakai tepat satu baris.
+        $baCounts = [];
+        foreach ($rows as $row) {
+            foreach (SppKey::BA_FIELDS as $field => $label) {
+                $ba = SppKey::normalizeBa($row[$field] ?? '');
+                if ($ba !== '') {
+                    $baCounts[$field][$ba] = ($baCounts[$field][$ba] ?? 0) + 1;
+                }
+            }
+        }
         $movedKeys = [];
         foreach ($sheetRows as $key => $row) {
             $data = $this->extractData($row);
@@ -74,7 +122,7 @@ class SppSyncService
 
             // Kunci berubah (mis. berkas BAP diberi NO SPP langsung di sheet): cocokkan lewat nomor BA,
             // pindahkan salinan & catatannya, lalu catat sebagai perubahan biasa (bukan hapus + tambah).
-            if (! $existing && ($moved = $this->findMovedRecord($row, $mirror, $sheetRows))) {
+            if (! $existing && ($moved = $this->findMovedRecord($row, $mirror, $sheetRows, $baCounts))) {
                 $movedKeys[$moved->no_spp_key] = true;
                 $this->moveCatatan($year, $moved->no_spp_key, $key, SppKey::of($row));
                 $moved->update(['no_spp_key' => $key, 'no_spp' => mb_substr(SppKey::of($row), 0, 191)]);
@@ -116,13 +164,23 @@ class SppSyncService
 
         foreach ($mirror as $key => $record) {
             if (! isset($sheetRows[$key]) && ! isset($movedKeys[$key])) {
-                $this->logger->log('sheet_delete', "Berkas SPP '{$record->no_spp}' tidak ada lagi di spreadsheet (dihapus atau NO SPP-nya diganti).", [
+                $note = SppCatatan::findFor($year, $record->no_spp);
+                $old = $this->nonEmpty($record->data ?? []);
+                if ($note) {
+                    $old['catatan'] = $note->catatan;
+                }
+                $logged = $this->logger->log('sheet_delete', "Berkas SPP '{$record->no_spp}' tidak ada lagi di spreadsheet (dihapus atau NO SPP-nya diganti).", [
                     'source' => 'spreadsheet',
                     'tahun' => $year,
                     'subject_type' => 'spp',
                     'subject_key' => $record->no_spp,
-                    'old' => $this->nonEmpty($record->data ?? []),
+                    'old' => $old,
                 ]);
+                // Arsipkan di riwayat sebelum melepas catatan agar nomor yang dipakai ulang bersih.
+                if ($note && !$logged) {
+                    throw new \RuntimeException('Catatan belum bisa diarsipkan. Sinkronisasi ditunda.');
+                }
+                $note?->delete();
                 $record->delete();
             }
         }
@@ -147,7 +205,7 @@ class SppSyncService
      *                                 nomor baris (dobel / tanpa kunci): salinan kunci lama & baru disamakan dengan
      *                                 isi sheet, karena kunci lama bisa masih dipakai baris kembarannya.
      */
-    public function recordWebChange(string $year, string $action, string $noSpp, ?array $oldRow, ?array $newRow, string $description, ?array $rowsAfter = null): void
+    public function recordWebChange(string $year, string $action, string $noSpp, ?array $oldRow, ?array $newRow, string $description, ?array $rowsAfter = null, ?array $pajak = null): void
     {
         try {
             $oldData = $oldRow ? $this->extractData($oldRow) : null;
@@ -165,13 +223,24 @@ class SppSyncService
                 $newValues = $newData ? $this->nonEmpty($newData) : null;
             }
 
-            DB::transaction(function () use ($year, $oldData, $newData, $newRow, $rowsAfter) {
+            $readFailed = $newRow === null && $action !== 'spp_delete';
+            if ($readFailed) {
+                $description .= ' (belum dapat membaca ulang hasil simpan)';
+            }
+            DB::transaction(function () use ($year, $oldData, $newData, $newRow, $rowsAfter, $readFailed, $pajak) {
+                if ($readFailed) {
+                    return;
+                }
                 if ($rowsAfter !== null) {
                     $indexed = $this->indexRowsByKey($rowsAfter);
+                    // Terapkan tarif hanya pada berkas yang setelah koreksi punya kunci unik.
+                    $target = $newRow ? SppRecord::keyOf(SppKey::of($newRow)) : null;
+                    $unik = $target !== null && $target !== '' && count(array_filter($rowsAfter,
+                        fn ($row) => SppRecord::keyOf(SppKey::of($row)) === $target)) === 1;
                     $keys = array_filter([$oldData ? SppKey::of($oldData) : '', $newData ? SppKey::of($newData) : '']);
                     foreach (array_unique(array_map(fn ($k) => SppRecord::keyOf($k), $keys)) as $key) {
                         if (isset($indexed[$key])) {
-                            $this->upsertRecord($year, $indexed[$key]);
+                            $this->upsertRecord($year, $indexed[$key], $unik && (string) $key === $target ? $pajak : null);
                         } else {
                             SppRecord::where('tahun', $year)->where('no_spp_key', $key)->delete();
                         }
@@ -185,7 +254,7 @@ class SppSyncService
                     SppRecord::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf(SppKey::of($oldData)))->delete();
                 }
                 if ($newRow && SppKey::of($newRow) !== '') {
-                    $this->upsertRecord($year, $newRow);
+                    $this->upsertRecord($year, $newRow, $pajak);
                 }
             });
 
@@ -217,24 +286,29 @@ class SppSyncService
     }
 
     /**
-     * Salinan lama yang tidak ada lagi di sheet tetapi nomor BA-nya sama dengan baris $row
-     * = berkas yang sama dengan kunci baru (mis. baru diberi NO SPP).
+     * Hanya cocokkan pengenal BA utama dari berkas yang belum punya NO SPP.
+     * Beberapa termin berbeda dapat memiliki BAST yang sama.
      */
-    protected function findMovedRecord(array $row, $mirror, array $sheetRows): ?SppRecord
+    protected function findMovedRecord(array $row, $mirror, array $sheetRows, array $baCounts): ?SppRecord
     {
+        $candidate = null;
         foreach (SppKey::BA_FIELDS as $field => $label) {
             $ba = SppKey::normalizeBa($row[$field] ?? '');
-            if ($ba === '') {
+            if ($ba === '' || ($baCounts[$field][$ba] ?? 0) !== 1) {
                 continue;
             }
-            foreach ($mirror as $mirrorKey => $record) {
-                if (! isset($sheetRows[$mirrorKey]) && SppKey::normalizeBa($record->data[$field] ?? '') === $ba) {
-                    return $record;
-                }
+            $key = SppRecord::keyOf("{$label}: {$ba}");
+            $old = $mirror->get($key);
+            if (!$old || isset($sheetRows[$key]) || trim((string) ($old->data['no_spp'] ?? '')) !== '') {
+                continue;
             }
+            if ($candidate !== null) {
+                return null; // Beberapa berkas lama cocok. Jangan menebak pemilik catatan.
+            }
+            $candidate = $old;
         }
 
-        return null;
+        return $candidate;
     }
 
     protected function moveCatatan(string $year, string $fromKey, string $toKey, string $toLabel): void
@@ -266,7 +340,7 @@ class SppSyncService
     }
 
     /**
-     * Ambil 36 kolom sebagai string apa adanya.
+     * Ambil seluruh kolom sebagai string apa adanya.
      */
     protected function extractData(array $row): array
     {
@@ -280,7 +354,7 @@ class SppSyncService
     }
 
     /**
-     * Bandingkan dua set data 36 kolom. Mengembalikan [nilai_lama, nilai_baru] hanya untuk kolom yang berbeda.
+     * Bandingkan dua set data. Mengembalikan [nilai_lama, nilai_baru] hanya untuk kolom yang berbeda.
      */
     protected function diff(array $old, array $new): array
     {
@@ -330,7 +404,7 @@ class SppSyncService
         return $index === 0 ? 'NO URUT' : GoogleSheetsService::HEADERS[$index];
     }
 
-    protected function upsertRecord(string $year, array $row): SppRecord
+    protected function upsertRecord(string $year, array $row, ?array $pajak = null): SppRecord
     {
         $data = $this->extractData($row);
         $ket = strtoupper(trim($data['ket']));
@@ -343,10 +417,16 @@ class SppSyncService
         $supplierName = trim($data['nama_supplier']);
         $supplierId = $supplierName !== '' ? $this->supplierId($supplierName) : null;
         $this->registerJenisAlat($data['jenis_alat']);
+        // Tanpa pilihan yang dikirim, sinkronisasi biasa tidak mengubah pengaturan.
+        $opsi = [];
+        if ($pajak !== null) {
+            $opsi['pengaturan_pajak'] = PajakSpp::otomatis($pajak) && !PajakSpp::errors($row, $pajak) ? $pajak : null;
+        }
 
         return SppRecord::updateOrCreate(
             ['tahun' => $year, 'no_spp_key' => SppRecord::keyOf(SppKey::of($data))],
             [
+                ...$opsi,
                 'no_spp' => mb_substr(SppKey::of($data), 0, 191),
                 'supplier_id' => $supplierId,
                 'nama_supplier' => $this->limit($supplierName),

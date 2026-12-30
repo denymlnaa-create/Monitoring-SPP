@@ -7,7 +7,10 @@ function resolveInitialYear() {
 }
 
 let currentYear = resolveInitialYear();
-let availableYears = ['2026', '2027'];
+let availableYears = [];
+let activeSheetId = null;
+let statusSeq = 0;
+let lastSyncTime = '';
 
 function isAdminUser() {
     return Boolean(window.APP_AUTH && window.APP_AUTH.isAdmin);
@@ -27,8 +30,8 @@ function escapeHtml(str) {
 }
 
 function formatRupiahClient(value) {
-    const num = Math.round(Number(value) || 0);
-    return 'Rp ' + num.toLocaleString('id-ID');
+    const num = Number(value) || 0;
+    return 'Rp ' + num.toLocaleString('id-ID', { maximumFractionDigits: 2 });
 }
 
 function handleUnauthorizedResponse(res) {
@@ -40,12 +43,17 @@ function handleUnauthorizedResponse(res) {
 }
 
 async function apiFetchJson(url, options = {}) {
+    const writesSpp = /^\/api\/spp(?:\/|$)/.test(url) && (options.method || 'GET') !== 'GET';
+    if (writesSpp && activeSheetId === null) {
+        throw new Error('Data tahun belum terverifikasi. Muat ulang sebelum menyimpan.');
+    }
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const res = await fetch(url, {
         ...options,
         headers: {
             'Accept': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
+            ...(writesSpp ? { 'X-SPP-Tab': String(activeSheetId) } : {}),
             ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
             ...(options.headers || {}),
         },
@@ -144,6 +152,7 @@ function openYearDrawer() {
 
 function closeYearDrawer() {
     closeSmoothDrawer('year-drawer-menu', 'year-drawer-chevron', 'year-drawer-btn');
+    toggleOlderYears(false);
 }
 
 function syncYearNavigationLinks() {
@@ -156,6 +165,10 @@ function syncYearNavigationLinks() {
 
     const routes = window.APP_ROUTES || {};
     const yearParam = `?year=${encodeURIComponent(currentYear)}`;
+    for (const [id, path] of [['nav-logo-dashboard', routes.dashboard], ['nav-panduan-btn', routes.panduan]]) {
+        const link = document.getElementById(id);
+        if (link && path) link.href = path + yearParam;
+    }
 
     const rekapBtn = document.getElementById('nav-rekap-sp2d-btn');
     if (rekapBtn && routes.rekapSp2d) {
@@ -179,27 +192,76 @@ function syncYearNavigationLinks() {
 }
 
 async function fetchStatus() {
+    const seq = ++statusSeq;
     try {
         const result = await apiFetchJson('/api/status');
-        if (result && result.success && result.years) {
+        if (seq === statusSeq && result?.success && Array.isArray(result.years)) {
             renderYearSwitcher(result.years);
+            return true;
         }
     } catch (err) {
         console.error("Gagal memeriksa status koneksi:", err);
     }
+    if (seq === statusSeq) {
+        const list = document.getElementById('year-dropdown-list');
+        if (list && !availableYears.length) list.textContent = 'Gagal memuat tahun.';
+    }
+    return false;
+}
+
+function setSyncStatus(state, sheetId = null) {
+    const ok = state === 'ok';
+    activeSheetId = ok ? sheetId : null;
+    const add = document.getElementById('btn-tambah-spp');
+    if (add) add.disabled = activeSheetId === null;
+    const text = document.getElementById('live-status-text');
+    if (!text) return;
+    if (ok) lastSyncTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    text.textContent = { ok: 'Tersinkron', loading: 'Memuat…', failed: 'Gagal sinkron', missing: 'Tab tidak ada' }[state];
+    text.classList.toggle('text-[#0e5935]', ok);
+    text.classList.toggle('text-red-600', !ok && state !== 'loading');
+    const btn = document.getElementById('refresh-data-btn');
+    if (btn) btn.title = 'Muat ulang data' + (lastSyncTime ? ` · Terakhir berhasil pukul ${lastSyncTime}` : '');
+}
+
+function syncLoaded(result) {
+    if (Array.isArray(result.years)) {
+        statusSeq++;
+        renderYearSwitcher(result.years);
+    }
+    setSyncStatus('ok', result.sheet_id ?? null);
+}
+
+async function resolveMissingYear(year) {
+    if (year !== currentYear) return;
+    setSyncStatus('missing');
+    if (!await fetchStatus() || year !== currentYear) return;
+    if (!availableYears.length) {
+        showToast('Tidak ada tab tahun yang tersedia.', 'error');
+        return;
+    }
+    if (availableYears.includes(year) || (typeof isAnyModalOpen === 'function' && isAnyModalOpen())) return;
+    const next = availableYears[0];
+    showToast(`Tab ${year} tidak tersedia. Beralih ke ${next}.`, 'info');
+    switchYear(next);
 }
 
 function renderYearSwitcher(years) {
-    availableYears = Array.isArray(years) && years.length > 0 ? years.map(String) : ['2026'];
-
+    availableYears = [...new Set(years.map(String).filter(y => /^\d{4}$/.test(y)))].sort().reverse();
     const activeLabel = document.getElementById('year-active-label');
-    if (activeLabel) activeLabel.innerText = currentYear;
+    if (activeLabel) activeLabel.innerText = availableYears.includes(currentYear) ? currentYear : 'Pilih';
 
     const listEl = document.getElementById('year-dropdown-list');
     if (!listEl) return;
+    listEl.innerHTML = yearButtons(availableYears.slice(0, 3)) || '<p class="p-2">Belum ada tab tahun.</p>';
+    document.getElementById('year-more')?.classList.toggle('hidden', availableYears.length <= 3);
+    if (availableYears.length <= 3) toggleOlderYears(false);
+    else renderOlderYears();
+}
 
+function yearButtons(years) {
     let html = '';
-    availableYears.forEach(y => {
+    years.forEach(y => {
         const isActive = (String(y) === String(currentYear));
         const activeClass = isActive
             ? 'bg-emerald-50 text-[#0e5935] font-bold'
@@ -213,10 +275,41 @@ function renderYearSwitcher(years) {
             </button>
         `;
     });
-    listEl.innerHTML = html;
+    return html;
+}
+
+function toggleOlderYears(open) {
+    const panel = document.getElementById('year-older');
+    if (!panel) return;
+    const show = open ?? panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !show);
+    const btn = document.getElementById('year-more');
+    btn.setAttribute('aria-expanded', String(show));
+    btn.textContent = show ? 'Tutup daftar lainnya' : 'Tahun lainnya';
+    const input = document.getElementById('year-search');
+    input.value = '';
+    if (show) {
+        renderOlderYears();
+        input.focus();
+    }
+}
+
+function renderOlderYears() {
+    const list = document.getElementById('year-old-list');
+    if (!list) return;
+    const q = document.getElementById('year-search').value.trim();
+    list.innerHTML = yearButtons(availableYears.slice(3).filter(y => y.includes(q)))
+        || '<p class="p-2 text-xs text-slate-500">Tahun tidak ditemukan.</p>';
 }
 
 function switchYear(year) {
+    if (!availableYears.includes(String(year))) return;
+    if (typeof isAnyModalOpen === 'function' && isAnyModalOpen()) {
+        showToast('Tutup jendela berkas sebelum mengganti tahun.', 'info');
+        return;
+    }
+    activeSheetId = null;
+    lastSyncTime = '';
     currentYear = String(year);
     renderYearSwitcher(availableYears);
     syncYearNavigationLinks();
@@ -239,7 +332,11 @@ async function promptCreateNewYear() {
         return;
     }
     const newYear = prompt("Masukkan tahun anggaran baru (contoh: 2028):");
-    if (!newYear || !/^\d{4}$/.test(newYear.trim())) return;
+    if (newYear === null) return;
+    if (!/^\d{4}$/.test(newYear.trim())) {
+        showToast('Tahun anggaran harus terdiri dari 4 angka.', 'error');
+        return;
+    }
 
     try {
         const result = await apiFetchJson('/api/sheets/create', {
@@ -250,7 +347,7 @@ async function promptCreateNewYear() {
         if (!result) return;
         if (result.success) {
             showToast(result.message, "success");
-            fetchStatus();
+            renderYearSwitcher([...availableYears, newYear.trim()]);
             switchYear(newYear.trim());
         } else {
             showToast(result.message, "error");
@@ -261,21 +358,24 @@ async function promptCreateNewYear() {
 }
 
 function refreshData() {
+    if (typeof isAnyModalOpen === 'function' && isAnyModalOpen()) return;
     if (typeof window.onYearChanged === 'function') {
         window.onYearChanged(currentYear);
     }
-    showToast("Menyinkronkan data dengan Google Sheets...", "info");
 }
 
 document.addEventListener('DOMContentLoaded', () => {
     syncYearNavigationLinks();
-    renderYearSwitcher(availableYears);
     fetchStatus();
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeYearDrawer();
-            closeModalPassword();
+            const password = document.getElementById('modal-ganti-password');
+            if (password && !password.classList.contains('hidden')) {
+                e.preventDefault();
+                closeModalPassword();
+            }
         }
     });
 

@@ -60,7 +60,7 @@
             <div class="w-40 h-40 relative flex items-center justify-center">
                 <canvas id="capaianDoughnutChart"></canvas>
                 <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                    <span class="text-2xl font-black text-slate-900" id="doughnut-pct-center">100%</span>
+                    <span class="text-2xl font-black text-slate-900" id="doughnut-pct-center">0%</span>
                     <span class="text-[11px] font-semibold text-slate-500">Selesai</span>
                 </div>
             </div>
@@ -74,7 +74,7 @@
             </span>
             <span class="inline-flex items-center space-x-1.5">
                 <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
-                <span class="font-bold text-slate-800">SP2D Terbit &bull; <span id="legend-sp2d-count">1</span></span>
+                <span class="font-bold text-slate-800">SP2D Terbit &bull; <span id="legend-sp2d-count">0</span></span>
             </span>
             <span class="inline-flex items-center space-x-1.5">
                 <span class="w-2 h-2 rounded-full bg-slate-300"></span>

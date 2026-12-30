@@ -74,6 +74,8 @@
             </div>
         </div>
 
+        <p id="rekap-warning" role="status" class="hidden rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"></p>
+
         <!-- Tabel Rekapitulasi per Perusahaan (PT) -->
         <section id="rekap-sp2d-section"
             class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden dash-enter dash-enter-3 transition-shadow duration-300 hover:shadow-md">

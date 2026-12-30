@@ -6,6 +6,7 @@ use App\Exceptions\YearSheetNotFoundException;
 use App\Exceptions\SheetsUserException;
 use App\Exceptions\YearSheetFormatException;
 use App\Support\SppKey;
+use App\Support\Rupiah;
 use Google\Auth\Cache\FileSystemCacheItemPool;
 use Google\Client as Google_Client;
 use Google\Service\Sheets as Google_Service_Sheets;
@@ -26,6 +27,22 @@ class GoogleSheetsService
     protected string $credentialsPath;
     protected ?Google_Client $client = null;
     protected ?Google_Service_Sheets $service = null;
+    private ?array $tabs = null;
+
+    public function loadedTabs(): array
+    {
+        return $this->tabs ?? [];
+    }
+
+    public function loadedTabId(string $year): ?int
+    {
+        foreach ($this->loadedTabs() as $tab) {
+            if ($tab['title'] === $year) {
+                return (int) $tab['sheet_id'];
+            }
+        }
+        return null;
+    }
 
     public const HEADERS = [
         '1',
@@ -64,6 +81,7 @@ class GoogleSheetsService
         'OTP PPK',
         'KE SPM',
         'KET',
+        'JENIS KONTRAK',
     ];
 
     public const FIELD_KEYS = [
@@ -103,15 +121,13 @@ class GoogleSheetsService
         'otp_ppk',
         'ke_spm',
         'ket',
+        'jenis_kontrak',
     ];
 
-    /**
-     * Kolom teks (nomor, nama, uraian) ditulis RAW: disimpan persis seperti diketik, tidak pernah
-     * dijalankan sebagai rumus ("=...") dan tidak diubah jadi angka/tanggal (nol di depan tetap,
-     * nomor SP2D panjang tidak jadi 2,6E+14). Kolom lain (tanggal, uang, unit, no urut) ditulis
-     * USER_ENTERED supaya Sheets mengenalinya sebagai tanggal/angka.
-     */
-    public const TEXT_COLUMNS = [1, 2, 5, 10, 12, 15, 21, 22, 23, 24, 25, 26, 27, 35];
+    /** Kolom teks selalu diperlakukan sebagai teks literal, termasuk nomor dengan nol di depan. */
+    public const TEXT_COLUMNS = [1, 2, 5, 10, 12, 15, 21, 22, 23, 24, 25, 26, 27, 35, 36];
+    private const AK = 36; // Kolom tambahan, sesudah 36 kolom wajib A–AJ
+    private const MONEY_COLUMNS = [7, 8, 9, 17, 18, 19, 20];
 
     /** Baris yang dituju lewat nomor baris sudah bergeser atau diubah sejak halaman dimuat. */
     public const PESAN_BARIS_BERUBAH = 'Isi baris berkas ini di spreadsheet sudah berubah sejak halaman dimuat '
@@ -178,7 +194,9 @@ class GoogleSheetsService
     public function listSheetYears(): array
     {
         $service = $this->getSheetsService();
-        $spreadsheet = $service->spreadsheets->get($this->spreadsheetId);
+        $spreadsheet = $service->spreadsheets->get($this->spreadsheetId, [
+            'fields' => 'sheets(properties(sheetId,title))',
+        ]);
         $sheets = $spreadsheet->getSheets();
 
         $years = [];
@@ -198,7 +216,7 @@ class GoogleSheetsService
      */
     public function getSheetIdByTitle(string $year): ?int
     {
-        $years = $this->listSheetYears();
+        $years = $this->tabs ??= $this->listSheetYears();
         foreach ($years as $sheet) {
             if ($sheet['title'] === $year) {
                 return (int) $sheet['sheet_id'];
@@ -208,7 +226,7 @@ class GoogleSheetsService
     }
 
     /**
-     * Membuat tab tahun baru lengkap dengan 36 kolom header
+     * Membuat tab tahun baru lengkap hingga JENIS KONTRAK.
      */
     public function createNewYearSheet(string $newYear): bool
     {
@@ -223,6 +241,7 @@ class GoogleSheetsService
         $addSheetRequest = new AddSheetRequest([
             'properties' => [
                 'title' => $newYear,
+                'gridProperties' => ['columnCount' => count(self::HEADERS)],
             ],
         ]);
 
@@ -236,14 +255,14 @@ class GoogleSheetsService
 
         $service->spreadsheets->batchUpdate($this->spreadsheetId, $batchUpdateRequest);
 
-        // Isi baris header A1:AJ1
+        // Isi baris header termasuk AK.
         $headerBody = new ValueRange([
             'values' => [self::HEADERS],
         ]);
 
         $service->spreadsheets_values->update(
             $this->spreadsheetId,
-            "{$newYear}!A1:AJ1",
+            "{$newYear}!A1:AK1",
             $headerBody,
             ['valueInputOption' => 'USER_ENTERED']
         );
@@ -257,8 +276,8 @@ class GoogleSheetsService
     public function getAllRows(string $year = '2026'): array
     {
         $service = $this->getSheetsService();
-        // Baris 1 (judul) ikut dibaca untuk memastikan tab berformat 36 kolom
-        $range = "{$year}!A1:AJ";
+        // Baris judul menentukan apakah tab ini sudah memiliki JENIS KONTRAK di AK.
+        $range = "{$year}!A1:AK";
 
         try {
             $response = $service->spreadsheets_values->get($this->spreadsheetId, $range);
@@ -269,39 +288,40 @@ class GoogleSheetsService
             $this->rethrowApiError($e, $year);
         }
 
-        if (empty($values)) {
-            return [];
-        }
-
         $this->assertStandardHeader($year, $values[0] ?? []);
+        if ($this->getSheetIdByTitle($year) === null) {
+            throw new YearSheetNotFoundException($year);
+        }
         unset($values[0]);
 
         $rows = [];
         foreach ($values as $index => $row) {
-            // Pastikan baris memiliki 36 elemen
-            $paddedRow = array_pad($row, 36, '');
-
-            // Skip baris yang tidak memiliki data utama (NO SPP, Supplier, atau Nomor Kontrak)
-            $noSpp = trim((string)($paddedRow[12] ?? ''));
-            $supplier = trim((string)($paddedRow[1] ?? ''));
-            $kontrak = trim((string)($paddedRow[2] ?? ''));
+            $item = $this->readFields($year, $index + 1, $row);
+            $noSpp = trim((string) $item['no_spp']);
+            $supplier = trim((string) $item['nama_supplier']);
+            $kontrak = trim((string) $item['nomor_kontrak']);
 
             if ($noSpp === '' && $supplier === '' && $kontrak === '') {
                 continue;
             }
 
-            $item = [
-                '_row_index' => $index + 1, // Baris di Spreadsheet (index 0 = judul di baris 1)
-            ];
-
-            foreach (self::FIELD_KEYS as $colIdx => $key) {
-                $item[$key] = $paddedRow[$colIdx] ?? '';
-            }
-
-            $rows[] = $item;
+            $rows[] = ['_row_index' => $index + 1] + $item;
         }
 
         return $rows;
+    }
+
+    /** Dipakai juga saat memeriksa sidik jari agar isi baris konsisten dengan tampilan. */
+    private function readFields(string $year, int $rowIndex, array $row): array
+    {
+        $fields = array_combine(self::FIELD_KEYS, $this->normalizeRow($row));
+        // AK2 tahun 2026 berisi contoh daftar pilihan, bukan satu jenis kontrak milik berkas.
+        if (!$this->hasJenisKontrak($year) || ($year === '2026' && $rowIndex === 2
+            && preg_match('/^\s*Reguler\s*,\s*RPATA\s*,\s*Kontrak Lainnya\s*$/iu', $fields['jenis_kontrak']))) {
+            $fields['jenis_kontrak'] = '';
+        }
+
+        return $fields;
     }
 
     /**
@@ -311,22 +331,25 @@ class GoogleSheetsService
     {
         $this->ensureStandardSheet($year);
         $service = $this->getSheetsService();
-        $range = "{$year}!A:AJ";
+        $rowValues = $this->mapDataToColumns($data, $year);
+        $this->checkJenisKontrak($year, $data);
+        $range = "{$year}!A:".$this->lastColumn($year);
+        $rowValues = array_slice($rowValues, 0, $this->standardSheets[$year]);
 
-        $rowValues = $this->mapDataTo36Columns($data, $year);
-
-        // Tahap 1: tambahkan baris secara RAW, jadi tidak ada isian yang dijalankan sebagai rumus
-        // dan kolom teks tersimpan persis seperti diketik.
+        // Semua nilai ditulis satu kali. Jangan tulis ulang data berdasarkan posisi setelah append.
+        foreach ($rowValues as $idx => $value) {
+            $rowValues[$idx] = $this->cellInput($idx, $value);
+        }
         $response = $service->spreadsheets_values->append(
             $this->spreadsheetId,
             $range,
             new ValueRange(['values' => [$rowValues]]),
-            ['valueInputOption' => 'RAW']
+            ['valueInputOption' => 'USER_ENTERED']
         );
 
         $updatedRange = (string) ($response->getUpdates()?->getUpdatedRange() ?? '');
         if (!preg_match('/![A-Z]+(\d+)/', $updatedRange, $m)) {
-            Log::warning("Baris baru sheet {$year} tersimpan, tetapi nomor barisnya tidak terbaca ({$updatedRange}); tanggal & nilai uang masih berupa teks.");
+            Log::warning("Baris baru sheet {$year} tersimpan, tetapi nomor barisnya tidak terbaca ({$updatedRange}).");
 
             return true;
         }
@@ -342,47 +365,48 @@ class GoogleSheetsService
             }
         }
 
-        // Tahap 2: tulis ulang kolom tanggal/uang/angka secara USER_ENTERED agar dikenali sebagai
-        // tanggal & Rupiah (di atas format yang baru disalin). Kolom teks tidak disentuh lagi.
-        try {
-            $this->writeCells($year, $newRow, array_diff_key($rowValues, array_flip(self::TEXT_COLUMNS)));
-        } catch (Exception $e) {
-            Log::warning("Gagal menerapkan format tanggal/angka di baris {$newRow} sheet {$year}: " . $e->getMessage());
-        }
-
         return true;
     }
 
+    /** USER_ENTERED mengenali awalan petik tunggal sebagai penanda teks, bukan bagian dari nilai. */
+    private function cellInput(int $idx, mixed $value): mixed
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+        if (in_array($idx, self::TEXT_COLUMNS, true)) {
+            return "'" . $value;
+        }
+        if (in_array($idx, self::MONEY_COLUMNS, true)) {
+            // Angka JSON tidak bergantung pada pemisah desimal atau ribuan di setelan spreadsheet.
+            return Rupiah::parse($value) ?? throw new SheetsUserException('Format nominal tidak valid.');
+        }
+
+        return $this->guardFormula($value);
+    }
+
     /**
-     * Tulis sel-sel tertentu pada satu baris saja (index kolom 0–35 => nilai). Sel lain di baris itu,
-     * termasuk rumus, tidak disentuh. Kolom teks ditulis RAW, kolom lain USER_ENTERED.
+     * Satu batch atomik untuk seluruh perubahan, termasuk KET, nomor, tanggal dan nilai SP2D.
+     * Sel yang tidak diedit, termasuk rumus, tidak disentuh.
      */
     protected function writeCells(string $year, int $rowIndex, array $cells): void
     {
-        $groups = ['RAW' => [], 'USER_ENTERED' => []];
+        $data = [];
         foreach ($cells as $idx => $value) {
             $idx = (int) $idx;
-            if ($idx < 0 || $idx > 35) {
+            if ($idx < 0 || $idx >= $this->standardSheets[$year]) {
                 continue;
             }
-            $value = $value === null ? '' : $value;
-            $isText = in_array($idx, self::TEXT_COLUMNS, true);
-            if (!$isText) {
-                $value = $this->guardFormula($value);
-            }
-            $groups[$isText ? 'RAW' : 'USER_ENTERED'][] = new ValueRange([
+            $data[] = new ValueRange([
                 'range'  => "{$year}!" . self::columnLetter($idx) . $rowIndex,
-                'values' => [[$value]],
+                'values' => [[$this->cellInput($idx, $value)]],
             ]);
         }
 
-        foreach ($groups as $option => $data) {
-            if ($data === []) {
-                continue;
-            }
+        if ($data !== []) {
             $this->getSheetsService()->spreadsheets_values->batchUpdate(
                 $this->spreadsheetId,
-                new BatchUpdateValuesRequest(['valueInputOption' => $option, 'data' => $data])
+                new BatchUpdateValuesRequest(['valueInputOption' => 'USER_ENTERED', 'data' => $data])
             );
         }
     }
@@ -412,11 +436,12 @@ class GoogleSheetsService
     }
 
     /**
-     * Salin format (garis, warna, perataan, format angka) dan validasi data/dropdown
-     * dari satu baris ke baris lain pada kolom A–AJ. Nomor baris 1-indexed seperti di sheet.
+     * Salin format dan validasi hanya di A–AJ. Dropdown jenis kontrak diatur
+     * di aplikasi sehingga aturan input di AK tidak ikut tersalin.
      */
     public function copyRowFormat(string $year, int $sourceRow, int $targetRow): void
     {
+        $this->ensureStandardSheet($year);
         $sheetId = $this->getSheetIdByTitle($year);
         if ($sheetId === null) {
             throw new SheetsUserException("Sheet tahun {$year} tidak ditemukan.");
@@ -427,7 +452,7 @@ class GoogleSheetsService
             'startRowIndex'    => $row - 1,
             'endRowIndex'      => $row,
             'startColumnIndex' => 0,
-            'endColumnIndex'   => 36,
+            'endColumnIndex'   => self::AK,
         ];
 
         $requests = [];
@@ -544,15 +569,15 @@ class GoogleSheetsService
     protected function locateRow(string $year, string $noSpp, ?int $rowHint = null, ?string $sidik = null): array
     {
         $service = $this->getSheetsService();
+        $last = $this->lastColumn($year);
         $readRow = fn (int $idx) => $service->spreadsheets_values->get(
             $this->spreadsheetId,
-            "{$year}!A{$idx}:AJ{$idx}"
+            "{$year}!A{$idx}:{$last}{$idx}"
         )->getValues()[0] ?? [];
 
         if ($sidik !== null) {
             $row = $rowHint !== null && $rowHint >= 2 ? $readRow($rowHint) : [];
-            $assoc = array_combine(self::FIELD_KEYS, array_pad(array_slice($row, 0, 36), 36, ''));
-            if ($row === [] || SppKey::sidik($assoc) !== $sidik) {
+            if ($row === [] || SppKey::sidik($this->readFields($year, $rowHint, $row)) !== $sidik) {
                 throw new SheetsUserException(self::PESAN_BARIS_BERUBAH);
             }
 
@@ -561,7 +586,7 @@ class GoogleSheetsService
 
         if ($rowHint !== null && $rowHint >= 2) {
             $row = $readRow($rowHint);
-            if (SppKey::matches(array_combine(self::FIELD_KEYS, array_pad(array_slice($row, 0, 36), 36, '')), $noSpp)) {
+            if (SppKey::matches($this->readFields($year, $rowHint, $row), $noSpp)) {
                 return [$rowHint, $row];
             }
         }
@@ -577,11 +602,12 @@ class GoogleSheetsService
     public function updateRowByNoSpp(string $year, string $noSpp, array $data, ?int $rowHint = null, ?string $sidik = null): bool
     {
         $this->ensureStandardSheet($year);
+        $this->checkJenisKontrak($year, $data);
         [$rowIndex, $existingRow] = $this->locateRow($year, $noSpp, $rowHint, $sidik);
 
         // Hanya kolom yang dikirim yang ditulis. Kolom lain tidak ditulis ulang dari nilai tampilannya,
         // supaya rumus & format di sheet tidak berubah jadi nilai mati.
-        $cells = $this->changedCells(array_pad($existingRow, 36, ''), $data);
+        $cells = $this->changedCells($existingRow, $data);
         if ($cells !== []) {
             $this->writeCells($year, $rowIndex, $cells);
         }
@@ -664,12 +690,25 @@ class GoogleSheetsService
         return true;
     }
 
-    /**
-     * Mencari nomor baris (1-indexed) berdasarkan kunci berkas: NO SPP (kolom M), atau untuk berkas
-     * yang belum punya NO SPP, kunci BA seperti "BAP: 03/PPKPSP06/BAP/02/2025" (lihat SppKey).
-     */
-    /** @var array<string, true> tab yang judulnya sudah dicek dalam request ini */
+    /** @var array<string, int> Jumlah kolom terverifikasi per tab dalam satu request. */
     protected array $standardSheets = [];
+
+    public function hasJenisKontrak(string $year): bool
+    {
+        return ($this->standardSheets[$year] ?? 0) > self::AK;
+    }
+
+    private function lastColumn(string $year): string
+    {
+        return $this->hasJenisKontrak($year) ? 'AK' : 'AJ';
+    }
+
+    private function checkJenisKontrak(string $year, array $data): void
+    {
+        if (!$this->hasJenisKontrak($year) && trim((string) ($data['jenis_kontrak'] ?? '')) !== '') {
+            throw new SheetsUserException("Tab {$year} belum memiliki kolom JENIS KONTRAK di AK.");
+        }
+    }
 
     /**
      * Tab harus berjudul sesuai HEADERS (kolom B–AJ; kolom A boleh "NO"/"1"). Tab lama yang beda
@@ -678,13 +717,15 @@ class GoogleSheetsService
     protected function assertStandardHeader(string $year, array $header): void
     {
         $norm = fn ($v) => mb_strtoupper(trim((string) preg_replace('/\s+/u', ' ', (string) $v)), 'UTF-8');
-        $header = array_pad($header, 36, '');
-        for ($i = 1; $i < 36; $i++) {
+        $header = array_pad($header, count(self::HEADERS), '');
+        for ($i = 1; $i < self::AK; $i++) {
             if ($norm($header[$i]) !== $norm(self::HEADERS[$i])) {
                 throw new YearSheetFormatException($year);
             }
         }
-        $this->standardSheets[$year] = true;
+        // AK kosong atau berisi kolom lain pada tab lama tidak boleh ditimpa.
+        $this->standardSheets[$year] = $norm($header[self::AK]) === self::HEADERS[self::AK]
+            ? count(self::HEADERS) : self::AK;
     }
 
     /**
@@ -717,7 +758,7 @@ class GoogleSheetsService
         }
 
         try {
-            $response = $this->getSheetsService()->spreadsheets_values->get($this->spreadsheetId, "{$year}!A1:AJ1");
+            $response = $this->getSheetsService()->spreadsheets_values->get($this->spreadsheetId, "{$year}!A1:AK1");
         } catch (Exception $e) {
             $this->rethrowApiError($e, $year);
         }
@@ -768,46 +809,15 @@ class GoogleSheetsService
      */
     public function parseCurrency(mixed $value): float
     {
-        if (is_int($value) || is_float($value)) {
-            return (float) $value;
-        }
-
-        if (!is_string($value)) {
-            return 0.0;
-        }
-
-        // Format Indonesia: titik = pemisah ribuan, koma = desimal. Jangan pakai is_numeric():
-        // "1.500" (Rp 1.500) akan terbaca 1,5.
-        $val = trim($value);
-        $negative = str_starts_with($val, '-');
-        $val = ltrim($val, '-');
-        $val = (string) preg_replace('/\s+/u', '', str_ireplace(['rp.', 'rp'], '', $val));
-        if ($val === '') {
-            return 0.0;
-        }
-
-        if (str_contains($val, ',')) {
-            $parts = explode(',', $val);
-            $integerPart = preg_replace('/[^0-9]/', '', $parts[0]) ?: '0';
-            $decimalPart = preg_replace('/[^0-9]/', '', $parts[1] ?? '') ?: '0';
-            $number = (float) ($integerPart . '.' . substr($decimalPart, 0, 2));
-        } elseif (preg_match('/^\d+\.\d{1,2}$/', $val)) {
-            // Satu titik dengan 1–2 angka di belakangnya ("1500000.5") hanya mungkin desimal;
-            // pemisah ribuan selalu diikuti tepat 3 angka.
-            $number = (float) $val;
-        } else {
-            $number = (float) preg_replace('/[^0-9]/', '', $val);
-        }
-
-        return $negative ? -$number : $number;
+        return Rupiah::parse($value) ?? 0.0;
     }
 
     /**
-     * Memetakan data request menjadi array 36 kolom terurut
+     * Memetakan data request sesuai urutan FIELD_KEYS.
      */
-    public function mapDataTo36Columns(array $data, string $year = '2026'): array
+    public function mapDataToColumns(array $data, string $year = '2026'): array
     {
-        $row = array_fill(0, 36, '');
+        $row = [];
 
         // Auto hitung No Urut jika kosong
         if (empty($data['no_urut'])) {
@@ -816,13 +826,10 @@ class GoogleSheetsService
             $data['no_urut'] = ($nomor === [] ? 0 : max($nomor)) + 1;
         }
 
-        // Auto hitung Sisa Kontrak jika belum diisi
-        if (!isset($data['sisa_kontrak']) || $data['sisa_kontrak'] === '') {
-            $data['sisa_kontrak'] = $this->hitungSisaKontrak(
-                $this->parseCurrency($data['nilai_kontrak'] ?? 0),
-                $this->parseCurrency($data['nilai_tagihan'] ?? 0)
-            );
-        }
+        $data['sisa_kontrak'] = $this->hitungSisaKontrak(
+            $this->parseCurrency($data['nilai_kontrak'] ?? 0),
+            $this->parseCurrency($data['nilai_tagihan'] ?? 0)
+        );
 
         foreach (self::FIELD_KEYS as $idx => $key) {
             if (array_key_exists($key, $data)) {
@@ -830,13 +837,13 @@ class GoogleSheetsService
             }
         }
 
-        return $this->normalizeRow36($row);
+        return $this->normalizeRow($row);
     }
 
     /** Kosong selama nilai kontrak belum diisi: "Rp 0" akan terbaca seolah kontraknya sudah habis. */
     protected function hitungSisaKontrak(float $nilaiKontrak, float $nilaiTagihan): string
     {
-        return $nilaiKontrak > 0 ? 'Rp ' . number_format(max(0, $nilaiKontrak - $nilaiTagihan), 0, ',', '.') : '';
+        return $nilaiKontrak > 0 ? Rupiah::format(max(0, $nilaiKontrak - $nilaiTagihan)) : '';
     }
 
     /**
@@ -845,7 +852,7 @@ class GoogleSheetsService
      */
     protected function changedCells(array $existing, array $data): array
     {
-        $row = $this->normalizeRow36($existing);
+        $row = $this->normalizeRow($existing);
 
         // Auto hitung ulang Sisa Kontrak jika ada perubahan nilai kontrak atau tagihan
         if (array_key_exists('nilai_kontrak', $data) || array_key_exists('nilai_tagihan', $data)) {
@@ -871,13 +878,13 @@ class GoogleSheetsService
     }
 
     /**
-     * Memastikan baris selalu berupa array dense 0..35 tanpa nilai null
+     * Memastikan baris selalu berupa array berurutan tanpa nilai null
      * agar tidak diserialisasi sebagai JSON object oleh Google API client.
      */
-    protected function normalizeRow36(array $row): array
+    protected function normalizeRow(array $row): array
     {
         $normalized = [];
-        for ($i = 0; $i < 36; $i++) {
+        foreach (self::FIELD_KEYS as $i => $key) {
             $cell = $row[$i] ?? '';
             $normalized[] = ($cell === null) ? '' : $cell;
         }

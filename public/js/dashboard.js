@@ -111,6 +111,7 @@ window.onPageReady = async () => {
     const params = new URLSearchParams(window.location.search);
     const initialSearch = (params.get('search') || '').trim();
     const initialSpp = (params.get('spp') || '').trim();
+    const initialBaris = (params.get('baris') || '').trim(); // "nomor baris:sidik" dari halaman rekap
 
     if (initialSearch) {
         const searchInput = document.getElementById('figma-search-input');
@@ -135,7 +136,7 @@ window.onPageReady = async () => {
 
     // Shortcut ESC tutup modal & laci filter
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
             const sppModal = document.getElementById('modal-tambah-spp');
             if (sppModal && !sppModal.classList.contains('hidden')) {
                 // Form SPP terbuka: Esc hanya untuk form ini, dan minta konfirmasi kalau ada isian
@@ -156,10 +157,15 @@ window.onPageReady = async () => {
         }
     });
 
-    await loadDashboardData(currentYear);
+    if (!await loadDashboardData(currentYear)) return;
 
-    if (initialSpp) {
-        openModalDetailSPP(initialSpp);
+    if (initialSpp || initialBaris) {
+        const refBaris = `#baris:${initialBaris}`;
+        if (initialBaris && !findRowByKey(refBaris)) {
+            showToast('Berkas di rekap sudah berubah. Muat ulang rekap dan pilih kembali berkasnya.', 'error');
+            return;
+        }
+        openModalDetailSPP(initialBaris ? refBaris : initialSpp);
     }
 };
 
@@ -172,6 +178,14 @@ window.onPageReady = async () => {
 //          tapi selalu dijalankan dan error tetap ditampilkan.
 async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
     if (silent && isDashboardLoading) return;
+    if (!silent) setSyncStatus('loading');
+    const seq = ++dashboardRequestSeq;
+    const stale = () => seq !== dashboardRequestSeq || String(year) !== String(currentYear);
+    if (dashboardYear !== year) {
+        dashboardYear = year;
+        tablePage = 1;
+        resetDashboardNumbers();
+    }
     isDashboardLoading = true;
     const refreshIcon = document.getElementById('refresh-icon');
     if (refreshIcon) refreshIcon.classList.add('fa-spin');
@@ -179,12 +193,13 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
 
     try {
         const result = await apiFetchJson(`/api/spp?year=${encodeURIComponent(year)}`);
-        if (!result) return;
-        if (silent && (!result.success || String(year) !== String(currentYear))) return;
+        if (stale() || !result || (silent && isAnyModalOpen())) return;
 
         if (result.success && result.metrics) {
+            syncLoaded(result);
             lastDashboardLoadAt = Date.now();
             allSPPRows = result.data || [];
+            setJenisKontrakAvailable(result.has_jenis_kontrak === true);
             const m = result.metrics;
 
             // 1. Update 4 Kartu KPI (animasi count-up halus)
@@ -196,8 +211,7 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
             if (elSp2dSub) elSp2dSub.innerText = 'Selesai';
 
             // Hitung ditolak
-            const ditolakRows = allSPPRows.filter(r => (r.ket || '').toLowerCase() === 'ditolak');
-            const ditolakCount = ditolakRows.length;
+            const ditolakCount = m.ditolak_count || 0;
             animateCountValue(document.getElementById('kpi-ditolak-count'), ditolakCount);
 
             const elDitolakSub = document.getElementById('kpi-ditolak-subtext');
@@ -228,9 +242,7 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
                 const elBar = document.getElementById(`pipe-tahap-${i}`);
                 if (elCnt) animateCountValue(elCnt, cnt);
                 if (elBar) {
-                    requestAnimationFrame(() => {
-                        elBar.style.width = `${Math.min((cnt / total) * 100, 100)}%`;
-                    });
+                    elBar.style.width = `${Math.min((cnt / total) * 100, 100)}%`;
                 }
             }
 
@@ -239,9 +251,7 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
             const elSp2dBar = document.getElementById('pipe-tahap-sp2d');
             if (elSp2dCnt) animateCountValue(elSp2dCnt, sp2dCnt);
             if (elSp2dBar) {
-                requestAnimationFrame(() => {
-                    elSp2dBar.style.width = `${Math.min((sp2dCnt / total) * 100, 100)}%`;
-                });
+                elSp2dBar.style.width = `${Math.min((sp2dCnt / total) * 100, 100)}%`;
             }
 
             // 3. Perbarui hitungan laci filter & Render Tabel Utama
@@ -254,7 +264,10 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
             } catch (chartErr) {
                 console.warn("Chart.js render error:", chartErr);
             }
+            return true;
         } else {
+            setSyncStatus(result.year_missing ? 'missing' : 'failed');
+            if (silent && !result.year_missing && !result.year_nonstandard) return;
             resetDashboardNumbers();
             const tbody = document.getElementById('figma-table-body');
             if (tbody) {
@@ -268,9 +281,13 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
                 `;
             }
         }
+        if (result.year_missing) await resolveMissingYear(year);
     } catch (err) {
+        if (stale()) return;
+        setSyncStatus('failed');
         console.error("Gagal memuat data:", err);
         if (silent) return;
+        resetDashboardNumbers();
         const tbody = document.getElementById('figma-table-body');
         if (tbody) {
             tbody.innerHTML = `
@@ -278,7 +295,7 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
                     <td colspan="6" class="text-center py-8 text-rose-500 text-xs">
                         <i class="fa-solid fa-triangle-exclamation mb-1 text-base"></i>
                         <p class="font-bold">Gagal memuat data dari Google Sheets</p>
-                        <p class="text-[11px] text-slate-400 mt-1">${err.message || 'Periksa server backend atau koneksi internet'}</p>
+                        <p class="text-[11px] text-slate-400 mt-1">${escapeHtml(err.message || 'Periksa server backend atau koneksi internet')}</p>
                         <button onclick="loadDashboardData(currentYear)" class="mt-2.5 px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold">
                             Coba Lagi
                         </button>
@@ -287,8 +304,10 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
             `;
         }
     } finally {
-        isDashboardLoading = false;
-        if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+        if (seq === dashboardRequestSeq) {
+            isDashboardLoading = false;
+            if (refreshIcon) refreshIcon.classList.remove('fa-spin');
+        }
     }
 }
 
@@ -299,6 +318,8 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
 // (form, detail, hapus, kelola akun) yang sedang terbuka, supaya tidak mengganggu.
 // ==========================================
 const AUTO_REFRESH_MS = 60 * 1000;
+let dashboardRequestSeq = 0;
+let dashboardYear = null;
 let isDashboardLoading = false;
 let lastDashboardLoadAt = 0;
 
@@ -389,14 +410,36 @@ function getRowStatus(row) {
     return 'process';
 }
 
-function countDoneStages(row) {
+// Teks nilai rupiah dari sheet, atau '' bila belum diisi. Sel bisa berisi spasi saja, atau
+// "Rp -" (tulisan nol di format akuntansi spreadsheet).
+function teksNilai(value) {
+    const teks = String(value ?? '').trim();
+    if (/\d/.test(teks)) return teks;
+    return /rp/i.test(teks) ? 'Rp 0' : '';
+}
+
+// Untuk nilai yang tidak mungkin nol (kontrak, tagihan, SP2D): nol dianggap belum diisi
+function teksNilaiPositif(value) {
+    return parseCurrencyClient(value) > 0 ? teksNilai(value) : '';
+}
+
+function teksAlatUnit(row) {
+    const alat = String(row.jenis_alat ?? '').trim();
+    const unit = String(row.unit ?? '').trim();
+    if (!alat && !unit) return 'Alat & unit belum diisi';
+    return `${alat || 'Alat belum diisi'} • ${unit ? `${unit} unit` : 'unit belum diisi'}`;
+}
+
+// Tahap terjauh berkas (1–7), sama dengan grafik pipeline (SPPController::resolvePipelineStage).
+// Berkas yang sudah tercatat pasti sudah masuk, jadi minimal tahap 1 walau tanggalnya belum dicatat.
+function tahapBerkas(row) {
+    // Jika SP2D terbit, berarti tuntas 7 tahap
+    if (getRowStatus(row) === 'sp2d') return 7;
     const stages = [
         row.tgl_masuk_berkas, row.cek_kelengkapan, row.buat_spp,
         row.ktu_ttd_ppk, row.berkas_kembali, row.otp_ppk, row.ke_spm
     ];
-    const done = stages.filter(s => Boolean(String(s || '').trim())).length;
-    // Jika SP2D terbit, berarti tuntas 7 tahap
-    return getRowStatus(row) === 'sp2d' ? 7 : done;
+    return Math.max(1, stages.findLastIndex(s => String(s || '').trim() !== '') + 1);
 }
 
 // ==========================================
@@ -470,11 +513,15 @@ function getFilteredSortedRows() {
         if (q !== '') {
             const match =
                 String(row.no_spp || '').toLowerCase().includes(q) ||
+                (row._dobel_baris && normalNomorBerkas('no_spp', row.no_spp) === normalNomorBerkas('no_spp', q)) ||
                 String(row.no_bap || '').toLowerCase().includes(q) ||
                 String(row.no_bast || '').toLowerCase().includes(q) ||
                 String(row.no_bapp || '').toLowerCase().includes(q) ||
                 String(row.nama_supplier || '').toLowerCase().includes(q) ||
+                // Nama PT di rekap: "PT RUTAN" juga menemukan "PT. RUTAN" dan "RUTAN"
+                String(row._nama_pt || '').toLowerCase().includes(q) ||
                 String(row.nomor_kontrak || '').toLowerCase().includes(q) ||
+                String(row.jenis_kontrak || '').toLowerCase().includes(q) ||
                 String(row.jenis_alat || '').toLowerCase().includes(q) ||
                 String(row._catatan || '').toLowerCase().includes(q);
             if (!match) return false;
@@ -491,7 +538,7 @@ function getFilteredSortedRows() {
         no_spp: r => String(r.no_spp || ''),
         supplier: r => String(r.nama_supplier || ''),
         nilai: r => parseCurrencyClient(r.nilai_kontrak),
-        progres: r => countDoneStages(r),
+        progres: r => tahapBerkas(r),
         status: r => statusRank[getRowStatus(r)],
     }[tableSort.key];
     const dir = tableSort.dir === 'desc' ? -1 : 1;
@@ -540,8 +587,10 @@ function renderFigmaTable(animateRows = true) {
     let html = '';
     pageRows.forEach((row, idx) => {
         const status = getRowStatus(row);
-        const doneCount = countDoneStages(row);
-        const progressPct = Math.round((doneCount / 7) * 100);
+        const tahap = tahapBerkas(row);
+        const nilaiKontrak = teksNilaiPositif(row.nilai_kontrak);
+        const nilaiSp2d = teksNilaiPositif(row.nilai_sp2d);
+        const progressPct = Math.round((tahap / 7) * 100);
         const noSppJs = escapeHtml(JSON.stringify(rowRef(row)));
         const kontrakJs = escapeHtml(JSON.stringify(String(row.nomor_kontrak || '')));
 
@@ -619,13 +668,17 @@ function renderFigmaTable(animateRows = true) {
                 <!-- Kolom 2: Supplier & Alat -->
                 <td class="py-3 px-5">
                     <div class="font-bold text-slate-800">${escapeHtml(row.nama_supplier || 'Tanpa Nama Supplier')}</div>
-                    <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(row.jenis_alat || 'Alat')} &bull; ${escapeHtml(row.unit || '0')} unit</div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(teksAlatUnit(row))}</div>
                 </td>
 
                 <!-- Kolom 3: Nilai Kontrak -->
                 <td class="py-3 px-5 whitespace-nowrap">
-                    <div class="font-extrabold text-slate-900">${escapeHtml(row.nilai_kontrak || 'Rp 0')}</div>
-                    <div class="text-[11px] text-emerald-700 font-semibold mt-0.5">SP2D ${escapeHtml(row.nilai_sp2d || 'Rp 0')}</div>
+                    ${nilaiKontrak
+                        ? `<div class="font-extrabold text-slate-900">${escapeHtml(nilaiKontrak)}</div>`
+                        : '<div class="text-xs font-semibold text-slate-500">Belum diisi</div>'}
+                    ${nilaiSp2d
+                        ? `<div class="text-[11px] text-emerald-700 font-semibold mt-0.5">SP2D ${escapeHtml(nilaiSp2d)}</div>`
+                        : (getRowStatus(row) === 'sp2d' ? '<div class="text-[11px] text-slate-500 mt-0.5">Nilai SP2D belum diisi</div>' : '')}
                 </td>
 
                 <!-- Kolom 4: Progres -->
@@ -633,7 +686,7 @@ function renderFigmaTable(animateRows = true) {
                     <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                         <div class="bg-emerald-600 h-1.5 rounded-full transition-all duration-500" style="width: ${progressPct}%"></div>
                     </div>
-                    <div class="text-[11px] text-slate-500 font-medium mt-1">Tahap ${doneCount} dari 7${hariInfo}</div>
+                    <div class="text-[11px] text-slate-500 font-medium mt-1">Tahap ${tahap} dari 7${hariInfo}</div>
                 </td>
 
                 <!-- Kolom 5: Status -->
@@ -752,7 +805,8 @@ function setStageFilter(stage) {
     if (chip) chip.classList.toggle('hidden', !figmaStageFilter);
     if (label && figmaStageFilter) label.innerText = STAGE_LABELS[figmaStageFilter] || figmaStageFilter;
 
-    renderFigmaTable();
+    if (figmaStageFilter && figmaFilter !== 'all') setFigmaFilter('all');
+    else renderFigmaTable();
     if (figmaStageFilter) {
         document.getElementById('spp-table-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -866,6 +920,10 @@ function closeFilterDrawer() {
 }
 
 function setFigmaFilter(type) {
+    if (type !== 'all' && figmaStageFilter) {
+        figmaStageFilter = null;
+        document.getElementById('stage-filter-chip')?.classList.add('hidden');
+    }
     figmaFilter = type;
     tablePage = 1;
 
@@ -970,9 +1028,12 @@ function openModalTambahSPP() {
     removeExtraSelectOptions();
     editInitialValues = null;
     prepareMasterSelects('', '');
+    perbaruiPajak(false);
+    siapkanNetto(false);
     clearSppFieldErrors();
     sppFormBaseline = form ? collectSppFormValues(form) : null;
     restoreSppDraft(form);
+    tampilkanNomorDipakai();
     openSmoothModal(modal);
     setFigmaTab(1);
 }
@@ -1010,7 +1071,7 @@ function openModalEditSPP(noSpp) {
     setInputValue('input_tgl_selesai', formatDateForInput(row.tgl_selesai));
     setInputValue('input_nomor_adendum', row.nomor_adendum);
     setInputValue('input_tgl_adendum', formatDateForInput(row.tgl_adendum));
-    prepareMasterSelects(row.nama_supplier, row.jenis_alat);
+    prepareMasterSelects(row.nama_supplier, row.jenis_alat, row.jenis_kontrak, row._pajak);
     setInputValue('input_unit', row.unit);
     setInputValue('input_uraian', row.uraian);
 
@@ -1020,6 +1081,7 @@ function openModalEditSPP(noSpp) {
     setInputValue('input_sisa_kontrak', row.sisa_kontrak);
     setInputValue('input_ppn', row.ppn);
     setInputValue('input_pph', row.pph);
+    perbaruiPajak(false);
     setInputValue('input_denda', row.denda);
     setInputValue('input_tgl_spp', formatDateForInput(row.tgl_spp));
     setInputValue('input_tgl_spm', formatDateForInput(row.tgl_spm));
@@ -1044,10 +1106,12 @@ function openModalEditSPP(noSpp) {
     setInputValue('input_no_sp2d', row.no_sp2d);
     setInputValue('input_tgl_sp2d', formatDateForInput(row.tgl_sp2d));
     setInputValue('input_nilai_sp2d', row.nilai_sp2d);
+    siapkanNetto(String(row.nilai_sp2d ?? '').trim() !== '');
     setInputValue('input_catatan', row._catatan);
 
     // Simpan isi awal: saat disimpan hanya kolom yang benar-benar diubah yang dikirim
     editInitialValues = collectSppFormValues(form);
+    tampilkanNomorDipakai();
     sppFormBaseline = editInitialValues;
     showSppDraftNotice(false);
 
@@ -1184,7 +1248,7 @@ function saveSppDraftNow() {
     if (!form || !modal || modal.classList.contains('hidden') || isSppEditMode()) return;
     try {
         if (isSppFormDirty()) {
-            localStorage.setItem(sppDraftKey(), JSON.stringify({ savedAt: Date.now(), values: collectSppFormValues(form) }));
+            localStorage.setItem(sppDraftKey(), JSON.stringify({ savedAt: Date.now(), values: collectSppFormValues(form), sp2dManual, sheetId: activeSheetId }));
         } else {
             localStorage.removeItem(sppDraftKey());
         }
@@ -1217,11 +1281,17 @@ function restoreSppDraft(form) {
     let draft = null;
     try { draft = JSON.parse(localStorage.getItem(sppDraftKey()) || 'null'); } catch (e) {}
     const values = draft && draft.values;
+    if (draft?.sheetId != null && draft.sheetId !== activeSheetId) {
+        showToast('Draf berasal dari tab lama sehingga tidak diisikan ke tab baru.', 'info');
+        return;
+    }
     if (!values || !Object.values(values).some((v) => String(v).trim() !== '')) return;
 
-    prepareMasterSelects(values.nama_supplier || '', values.jenis_alat || '');
+    // Draf metode lama tetap menampilkan nominal asli sebagai isian manual.
+    prepareMasterSelects(values.nama_supplier, values.jenis_alat, values.jenis_kontrak,
+        values.metode_ppn === 'belum' ? {} : { ppn: values.tarif_ppn, pph: values.tarif_pph });
     Object.entries(values).forEach(([name, val]) => {
-        if (name === 'nama_supplier' || name === 'jenis_alat') return;
+        if (Object.values(MASTER_SELECTS).includes(`input_${name}`)) return;
         const el = form.elements.namedItem(name);
         if (!el || typeof el.value === 'undefined') return;
         if (el.tagName === 'SELECT') {
@@ -1231,6 +1301,8 @@ function restoreSppDraft(form) {
         }
         if (el.hasAttribute && el.hasAttribute('data-terbilang')) updateTerbilangHint(el);
     });
+    siapkanNetto(draft.sp2dManual ?? Boolean(values.nilai_sp2d));
+    perbaruiPajak();
     showSppDraftNotice(true, draft.savedAt);
 }
 
@@ -1242,11 +1314,14 @@ function discardSppDraft() {
     if (form) form.reset();
     removeExtraSelectOptions();
     prepareMasterSelects('', '');
+    perbaruiPajak(false);
+    siapkanNetto(false);
     if (form) {
         form.querySelectorAll('[data-terbilang]').forEach((el) => updateTerbilangHint(el));
         sppFormBaseline = collectSppFormValues(form);
     }
     clearSppFieldErrors();
+    tampilkanNomorDipakai();
     showSppDraftNotice(false);
     setFigmaTab(1);
 }
@@ -1364,15 +1439,31 @@ function getLocalTodayDate() {
 // menampilkan angka tahun sebelumnya.
 function resetDashboardNumbers() {
     allSPPRows = [];
-    ['kpi-total-berkas', 'kpi-goals-count', 'kpi-process-count', 'kpi-ditolak-count', 'kpi-tertahan-count']
-        .forEach((id) => { const el = document.getElementById(id); if (el) el.innerText = '0'; });
+    setJenisKontrakAvailable(false);
+    renderDobelAlert([]);
+    document.getElementById('table-pagination')?.classList.add('hidden');
+    const zero = (el) => {
+        if (!el) return;
+        if (el._countRaf) cancelAnimationFrame(el._countRaf);
+        el.innerText = '0';
+    };
+    ['kpi-ditolak-subtext', 'kpi-tertahan-subtext'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerText = '';
+    });
+    ['kpi-total-berkas', 'kpi-goals-count', 'kpi-process-count', 'kpi-ditolak-count', 'kpi-tertahan-count',
+        'table-showing-count', 'table-total-count']
+        .forEach(id => zero(document.getElementById(id)));
+    highlightKpiCard('ditolak', false, ['border-2', 'border-red-500'], 'text-red-600');
+    highlightKpiCard('tertahan', false, ['border-2', 'border-orange-400'], 'text-orange-600');
     [...Array.from({ length: 7 }, (_, i) => i + 1), 'sp2d'].forEach((k) => {
         const elCnt = document.getElementById(`pipe-count-${k}`);
         const elBar = document.getElementById(`pipe-tahap-${k}`);
-        if (elCnt) elCnt.innerText = '0';
+        zero(elCnt);
         if (elBar) elBar.style.width = '0%';
     });
     try {
+        zero(document.getElementById('doughnut-pct-center'));
         updateCapaianChart(0, 0, 0, 0);
     } catch (chartErr) {
         console.warn("Chart.js render error:", chartErr);
@@ -1428,25 +1519,13 @@ const SPP_ERROR_CLASSES = ['border-rose-500', 'ring-2', 'ring-rose-100', 'bg-ros
 
 function parseCurrencyClient(value) {
     if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-    // Sama dengan GoogleSheetsService::parseCurrency(): titik = ribuan, koma = desimal
-    let raw = String(value || '').trim();
-    const negative = raw.startsWith('-');
-    raw = raw.replace(/^-+/, '').replace(/rp\.?/gi, '').replace(/\s+/g, '');
-    if (!raw) return 0;
-
-    let num;
-    if (raw.includes(',')) {
-        const [intPart = '0', decPart = '0'] = raw.split(',');
-        const intDigits = intPart.replace(/[^0-9]/g, '') || '0';
-        const decDigits = decPart.replace(/[^0-9]/g, '').slice(0, 2);
-        num = parseFloat(`${intDigits}.${decDigits || '0'}`) || 0;
-    } else if (/^\d+\.\d{1,2}$/.test(raw)) {
-        // Satu titik + 1–2 angka ("1500000.5") hanya mungkin desimal
-        num = parseFloat(raw) || 0;
-    } else {
-        num = parseFloat(raw.replace(/[^0-9]/g, '') || '0') || 0;
-    }
-    return negative ? -num : num;
+    const text = String(value ?? '').trim();
+    const raw = text.replace(/^-\s*/, '');
+    // Seperti Rupiah::parse, jangan menebak nilai dengan membuang semua tanda baca.
+    const num = SPP_CURRENCY_PATTERN.test(raw)
+        ? Number(raw.replace(/^rp\.?\s*/i, '').replace(/[. ]/g, '').replace(',', '.'))
+        : (/^\d+\.\d{1,2}$/.test(raw) ? Number(raw) : 0);
+    return Number.isFinite(num) ? (text.startsWith('-') ? -num : num) : 0;
 }
 
 // ==========================================
@@ -1477,7 +1556,7 @@ function terbilangBulat(n) {
 }
 
 function terbilangRupiah(value) {
-    const nilai = parseCurrencyClient(value);
+    const nilai = Math.abs(parseCurrencyClient(value));
     const negatif = String(value || '').trim().startsWith('-');
     const bulat = Math.floor(nilai);
     const sen = Math.round((nilai - bulat) * 100);
@@ -1536,7 +1615,7 @@ const SPP_CURRENCY_LABELS = {
     pph: 'PPH', denda: 'Denda', nilai_sp2d: 'Nilai SP2D',
 };
 // Sama dengan StoreSPPRequest::CURRENCY_PATTERN di server
-const SPP_CURRENCY_PATTERN = /^(rp\.?)?\s*\d[\d.\s]*(,\d{1,2})?$/i;
+const SPP_CURRENCY_PATTERN = /^(?:rp\.?\s*)?(?:\d+|\d{1,3}(?:\.\d{3})+|\d{1,3}(?: \d{3})+)(?:,\d{1,2})?$/i;
 
 function clearSppFieldErrors() {
     [...SPP_REQUIRED_FIELDS.map(f => f.id), ...Object.keys(SPP_RULE_FIELDS).map(k => `input_${k}`), 'input_catatan']
@@ -1613,8 +1692,89 @@ function collectSppRuleErrors(values, changedKeys) {
     return errors;
 }
 
+// ===== Nomor berkas yang sudah dipakai: diperingatkan saat diketik, tidak bisa disimpan =====
+const SPP_NOMOR_BERKAS = { no_spp: 'NO SPP', no_bap: 'No BAP', no_bast: 'No BAST', no_bapp: 'No BAPP' };
+
+// Sama dengan SppKey::normalNoSpp() dan SppKey::normalizeBa() di server
+function normalNomorBerkas(field, value) {
+    const s = String(value || '').toLowerCase();
+    return field === 'no_spp' ? s.replace(/\s+/g, '').replace(/^0+(?=.)/, '') : s.replace(/\s+/g, ' ').trim();
+}
+
+/** Cermin keyConflict() & berkasMenungguNoSpp() di server. Mengembalikan daftar { field, message }. */
+function cekNomorDipakai() {
+    const nilai = (f) => (document.getElementById(`input_${f}`)?.value || '').trim();
+    const fields = Object.keys(SPP_NOMOR_BERKAS);
+    const refEdit = (document.getElementById('edit_original_no_spp')?.value || '').trim();
+    const sendiri = refEdit ? findRowByKey(refEdit) : null;
+    if (refEdit && !sendiri) return []; // barisnya berubah sejak form dibuka: server yang memeriksa
+    // Nomor pengenal berkas ini: yang pertama terisi (NO SPP, BAP, BAST, BAPP)
+    const pengenal = fields.find((f) => nilai(f) !== '');
+    if (!pengenal) return [];
+    if (sendiri && fields.every((f) => normalNomorBerkas(f, nilai(f)) === normalNomorBerkas(f, sendiri[f]))) return [];
+
+    const hasil = [];
+    fields.forEach((f) => {
+        const dicari = normalNomorBerkas(f, nilai(f));
+        if (!dicari) return;
+        const sama = allSPPRows.find((r) => {
+            if (r === sendiri || normalNomorBerkas(f, r[f]) !== dicari) return false;
+            if (f === pengenal) return true;
+            // Nomor BA pengenal berkas yang belum punya NO SPP: berkas yang sama, tinggal dilengkapi
+            return !sendiri && fields.find((k) => String(r[k] || '').trim() !== '') === f;
+        });
+        if (!sama) return;
+        const tanpaSpp = !String(sama.no_spp || '').trim();
+        hasil.push({
+            field: f,
+            message: `${SPP_NOMOR_BERKAS[f]} ini telah dipakai berkas di baris ${sama._row_index} (${sama.nama_supplier || 'tanpa nama PT'}). `
+                + (tanpaSpp ? 'Lengkapi berkas itu lewat tombol Ubah.' : 'Gunakan nomor lain, atau ubah berkas yang sudah ada.'),
+        });
+    });
+    return hasil;
+}
+
+function tampilkanNomorDipakai() {
+    const hasil = cekNomorDipakai();
+    Object.keys(SPP_NOMOR_BERKAS).forEach((f) => {
+        const el = document.getElementById(`input_${f}`);
+        if (!el) return;
+        const pesan = hasil.find((h) => h.field === f)?.message || '';
+        let info = document.getElementById(`nomor-dipakai-${f}`);
+        if (!info) {
+            info = document.createElement('p');
+            info.id = `nomor-dipakai-${f}`;
+            info.className = 'hidden mt-1 text-[11px] font-semibold text-rose-600';
+            info.setAttribute('role', 'alert');
+            el.insertAdjacentElement('afterend', info);
+        }
+        if (info.textContent !== pesan) info.textContent = pesan;
+        info.classList.toggle('hidden', !pesan);
+        if (pesan) {
+            el.classList.add(...SPP_ERROR_CLASSES);
+            el.dataset.nomorDipakai = '1';
+        } else if (el.dataset.nomorDipakai) {
+            el.classList.remove(...SPP_ERROR_CLASSES);
+            delete el.dataset.nomorDipakai;
+        }
+    });
+    return hasil;
+}
+
+document.addEventListener('input', (e) => {
+    if (e.target?.form?.id === 'form-figma-spp' && e.target.name in SPP_NOMOR_BERKAS) tampilkanNomorDipakai();
+});
+
 function validateFigmaSppForm() {
     clearSppFieldErrors();
+    const nomorDipakai = tampilkanNomorDipakai();
+    if (nomorDipakai.length > 0) {
+        const { field } = nomorDipakai[0];
+        setFigmaTab(SPP_RULE_FIELDS[field]);
+        setTimeout(() => document.getElementById(`input_${field}`)?.focus(), 80);
+        showToast(nomorDipakai.map((n) => n.message).join(' '), 'error');
+        return false;
+    }
     const invalidFields = [];
 
     const isEditForm = Boolean((document.getElementById('edit_original_no_spp')?.value || '').trim());
@@ -1653,6 +1813,10 @@ function validateFigmaSppForm() {
         ? Object.keys(values).filter(k => values[k] !== ((editInitialValues || {})[k] ?? ''))
         : null;
     const ruleErrors = collectSppRuleErrors(values, changedKeys);
+    const pajak = hitungPajakSpp(values);
+    if (pajak.error && !ruleErrors.some(e => e.field === pajak.field)) {
+        ruleErrors.push({ field: pajak.field, message: pajak.error });
+    }
 
     if (ruleErrors.length > 0) {
         ruleErrors.forEach(({ field }) => {
@@ -1685,6 +1849,7 @@ async function handleFigmaSubmit(e) {
     if (ketSelect && noSp2dVal && ketSelect.value === '') {
         if (confirm(`Nomor SP2D sudah diisi (${noSp2dVal}), tapi status masih "Dalam proses".\n\nUbah status menjadi SP2D sekarang?\n(Pilih Batal untuk menyimpan tanpa mengubah status.)`)) {
             ketSelect.value = 'SP2D';
+            perbaruiNetto();
         }
     }
 
@@ -1721,6 +1886,7 @@ async function handleFigmaSubmit(e) {
         Object.keys(values).forEach((key) => {
             if (values[key] !== (initial[key] ?? '')) data[key] = values[key];
         });
+        pisahkanPilihanPajak(data, values);
         if (Object.keys(data).length === 1) {
             showToast('Tidak ada perubahan yang perlu disimpan.', 'info');
             closeModalTambahSPP();
@@ -1728,6 +1894,7 @@ async function handleFigmaSubmit(e) {
         }
     } else {
         Object.assign(data, values);
+        pisahkanPilihanPajak(data, values);
     }
 
     const submitBtn = document.getElementById('figma-btn-submit');
@@ -1789,7 +1956,7 @@ async function handleFigmaSubmit(e) {
 }
 
 // ==========================================
-// 5. MODAL DETAIL BERKAS (36 KOLOM)
+// 5. MODAL DETAIL BERKAS
 // ==========================================
 let currentDetailKontrak = '';
 let currentDetailNoSpp = '';
@@ -1806,7 +1973,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
 
     // Title & Subtitle
     document.getElementById('detail-title-spp').innerText = `SPP #${rowKeyLabel(row)}`;
-    document.getElementById('detail-subtitle-supplier').innerText = `${row.nama_supplier || 'Tanpa Supplier'} • ${row.jenis_alat || 'Alat'} (${row.unit || '0'} unit)`;
+    document.getElementById('detail-subtitle-supplier').innerText = `${row.nama_supplier || 'Tanpa Supplier'} • ${teksAlatUnit(row)}`;
 
     // Status Badge
     const isSP2D = (row.ket || '').trim().toUpperCase() === 'SP2D';
@@ -1827,7 +1994,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     // Informasi Kontrak
     document.getElementById('detail-supplier').innerText = row.nama_supplier || '-';
     document.getElementById('detail-kontrak').innerText = row.nomor_kontrak || '-';
-    document.getElementById('detail-alat').innerText = `${row.jenis_alat || '-'} • ${row.unit || '0'} unit`;
+    document.getElementById('detail-alat').innerText = teksAlatUnit(row);
     
     let masaKontrak = '-';
     if (row.tgl_mulai || row.tgl_selesai) {
@@ -1839,32 +2006,35 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     renderDetailDobel(row);
     renderDetailBelumLengkap(row);
 
-    // Keuangan & Pajak
-    document.getElementById('detail-nilai-kontrak').innerText = row.nilai_kontrak || 'Rp 0';
-    document.getElementById('detail-nilai-sp2d').innerText = row.nilai_sp2d || 'Rp 0';
-    document.getElementById('detail-sisa-kontrak').innerText = row.sisa_kontrak || 'Rp 0';
-    document.getElementById('detail-ppn').innerText = row.ppn || 'Rp 0';
-    document.getElementById('detail-pph').innerText = row.pph || 'Rp 0';
     document.getElementById('detail-sumber').innerText = row.sumber || '-';
     document.getElementById('detail-kode-mak').innerText = row.kode_mak || '-';
 
     // Kolom lain dari spreadsheet; yang kosong ditampilkan "-" berwarna pudar.
     // Warna aslinya ditukar, bukan ditumpuk: dua kelas warna sekaligus membuat hasilnya bergantung
     // urutan aturan di CSS (di public/css/app.css text-slate-300 kalah dari text-slate-800).
-    const setDetailText = (id, value) => {
+    const setDetailText = (id, value, kosong = '-') => {
         const el = document.getElementById(id);
         if (!el) return;
         const text = String(value ?? '').trim();
-        el.innerText = text || '-';
+        const pudar = kosong === '-' ? 'text-slate-300' : 'text-slate-500';
+        el.innerText = text || kosong;
         if (el.dataset.warnaAsli === undefined) {
-            el.dataset.warnaAsli = [...el.classList].find(c => /^text-slate-\d+$/.test(c) && c !== 'text-slate-300') || '';
+            el.dataset.warnaAsli = [...el.classList].find(c => /^text-(slate-\d+|\[#\w+\])$/.test(c) && c !== 'text-slate-300') || '';
         }
         if (el.dataset.warnaAsli) el.classList.toggle(el.dataset.warnaAsli, Boolean(text));
-        el.classList.toggle('text-slate-300', !text);
+        el.classList.toggle(pudar, !text);
     };
-    setDetailText('detail-nilai-tagihan', row.nilai_tagihan);
-    setDetailText('detail-denda', row.denda);
+
+    // Keuangan & Pajak
+    setDetailText('detail-nilai-kontrak', teksNilaiPositif(row.nilai_kontrak), 'Belum diisi');
+    setDetailText('detail-nilai-sp2d', teksNilaiPositif(row.nilai_sp2d), isSP2D ? 'Belum diisi' : 'Belum SP2D');
+    setDetailText('detail-sisa-kontrak', teksNilai(row.sisa_kontrak), 'Belum diisi');
+    setDetailText('detail-ppn', teksNilai(row.ppn), 'Belum diisi');
+    setDetailText('detail-pph', teksNilai(row.pph), 'Belum diisi');
+    setDetailText('detail-nilai-tagihan', teksNilaiPositif(row.nilai_tagihan), 'Belum diisi');
+    setDetailText('detail-denda', teksNilai(row.denda));
     setDetailText('detail-jenis-spp', row.jenis_spp);
+    setDetailText('detail-jenis-kontrak', row.jenis_kontrak, 'Belum diisi');
     setDetailText('detail-no-bap', row.no_bap);
     setDetailText('detail-no-bast', row.no_bast);
     setDetailText('detail-no-bapp', row.no_bapp);
@@ -1886,17 +2056,16 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
         { num: 7, key: 'ke_spm', name: 'Diajukan ke SPM', desc: 'Berkas diserahkan ke pengujian SPM', date: row.ke_spm },
     ];
 
-    let doneCount = milestones.filter(m => Boolean((m.date || '').trim())).length;
-    if (isSP2D && doneCount < 7) doneCount = 7;
-
-    document.getElementById('detail-progres-text').innerText = `Tahap ${doneCount} dari 7 Selesai`;
+    document.getElementById('detail-progres-text').innerText = `Tahap ${tahapBerkas(row)} dari 7`;
 
     const canEdit = isEditorUser();
     let mHtml = '';
     milestones.forEach((m) => {
         const raw = String(m.date || '').trim();
         const isoValue = formatDateForInput(raw);
-        const isDone = Boolean(raw) || isSP2D;
+        // Tahap 1 selalu selesai: berkas yang tercatat pasti sudah masuk
+        const isDone = Boolean(raw) || isSP2D || m.num === 1;
+        const tanpaTanggal = m.num === 1 && !raw && !isSP2D;
 
         let actionCol;
         if (canEdit) {
@@ -1904,6 +2073,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
             // ditampilkan di sampingnya, dan tidak ikut terkirim kecuali kotaknya diubah.
             actionCol = `
                 <div class="flex items-center space-x-1.5">
+                    ${tanpaTanggal ? '<span data-tanpa-tanggal class="text-[10px] text-slate-500">Tanggal belum dicatat</span>' : ''}
                     ${raw && !isoValue ? `<span class="text-[10px] text-slate-500" title="Isi di spreadsheet">${escapeHtml(raw)}</span>` : ''}
                     <input type="date" data-stage="${m.key}" data-initial="${isoValue}" value="${isoValue}"
                         oninput="onDetailMilestoneInput(this)"
@@ -1914,6 +2084,8 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
             actionCol = `<span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold text-[10px] border border-emerald-200"><i class="fa-regular fa-calendar-check text-[9px]"></i><span>${escapeHtml(raw)}</span></span>`;
         } else if (isSP2D) {
             actionCol = '<span class="text-[10px] text-emerald-600 font-semibold">Selesai</span>';
+        } else if (tanpaTanggal) {
+            actionCol = '<span class="text-[10px] text-slate-500">Tanggal belum dicatat</span>';
         } else {
             actionCol = '<span class="text-[10px] text-slate-400">Belum selesai</span>';
         }
@@ -1936,22 +2108,31 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     updateDetailMilestoneState();
 
     // Seksi SP2D vs Aksi Cepat SP2D
+    const nilaiSp2dTerisi = teksNilaiPositif(row.nilai_sp2d);
     const seksiSp2d = document.getElementById('detail-seksi-sp2d');
     const quickSp2d = document.getElementById('detail-quick-sp2d');
-    if (isSP2D || Boolean((row.no_sp2d || '').trim())) {
+    if (isSP2D) {
         if (seksiSp2d) seksiSp2d.classList.remove('hidden');
         if (quickSp2d) quickSp2d.classList.add('hidden');
         document.getElementById('detail-sp2d-nomor').innerText = row.no_sp2d || '-';
         document.getElementById('detail-sp2d-tanggal').innerText = row.tgl_sp2d || '-';
-        document.getElementById('detail-sp2d-nilai').innerText = row.nilai_sp2d || row.nilai_tagihan || 'Rp 0';
+        document.getElementById('detail-sp2d-nilai').innerText = nilaiSp2dTerisi || 'Belum diisi, tidak masuk total SP2D';
     } else {
         if (seksiSp2d) seksiSp2d.classList.add('hidden');
         if (quickSp2d) {
-            if (isEditorUser()) {
+            if (isEditorUser() && !isDitolak && rowKey(row)) {
                 quickSp2d.classList.remove('hidden');
-                setInputValue('quick-sp2d-nomor', row.no_sp2d || '');
-                setInputValue('quick-sp2d-tanggal', formatDateForInput(row.tgl_sp2d) || getLocalTodayDate());
-                setInputValue('quick-sp2d-nilai', row.nilai_sp2d || row.nilai_tagihan || '');
+                if (!preserveQuickDate) {
+                    setInputValue('quick-sp2d-nomor', row.no_sp2d || '');
+                    setInputValue('quick-sp2d-tanggal', formatDateForInput(row.tgl_sp2d) || getLocalTodayDate());
+                    const netto = nilaiNettoSp2d(row);
+                    setInputValue('quick-sp2d-nilai', nilaiSp2dTerisi || netto);
+                    document.getElementById('quick-sp2d-nilai').dataset.otomatis = !nilaiSp2dTerisi && netto ? '1' : '0';
+                    const hint = document.getElementById('quick-sp2d-info');
+                    if (hint) hint.textContent = netto
+                        ? `Tagihan dikurangi PPN dan PPh menghasilkan ${netto}. Sesuaikan dengan dokumen bila perlu.`
+                        : 'Netto belum bisa dihitung. Isi sesuai dokumen atau lengkapi tagihan dan pajak lewat Ubah.';
+                }
             } else {
                 quickSp2d.classList.add('hidden');
             }
@@ -1987,8 +2168,9 @@ function onDetailMilestoneInput(el) {
     if (icon) {
         const num = Array.from(document.querySelectorAll('#detail-milestone-list input[data-stage]')).indexOf(el) + 1;
         const hasText = row.querySelector('span[title="Isi di spreadsheet"]') && !el.dataset.initial && !el.value;
-        icon.outerHTML = milestoneIcon(num, Boolean(el.value) || hasText || detailMilestoneIsSp2d);
+        icon.outerHTML = milestoneIcon(num, num === 1 || Boolean(el.value) || hasText || detailMilestoneIsSp2d);
     }
+    row?.querySelector('[data-tanpa-tanggal]')?.classList.toggle('hidden', Boolean(el.value));
     updateDetailMilestoneState();
 }
 
@@ -2049,6 +2231,10 @@ async function saveDetailMilestones() {
 }
 async function quickMarkSP2D() {
     if (!isEditorUser() || !currentDetailNoSpp || isMilestoneUpdating) return;
+    if (Object.keys(getChangedDetailMilestones()).length) {
+        showToast('Simpan perubahan tahapan dulu sebelum menandai SP2D terbit.', 'info');
+        return;
+    }
 
     const noSp2d = (document.getElementById('quick-sp2d-nomor')?.value || '').trim();
     const tglSp2d = (document.getElementById('quick-sp2d-tanggal')?.value || '').trim() || getLocalTodayDate();
@@ -2104,6 +2290,7 @@ async function quickMarkSP2D() {
                 stage: 'sp2d',
                 date: tglSp2d,
                 is_sp2d: true,
+                sp2d_otomatis: document.getElementById('quick-sp2d-nilai')?.dataset?.otomatis === '1',
                 no_sp2d: noSp2d,
                 tgl_sp2d: tglSp2d,
                 nilai_sp2d: nilaiSp2d
@@ -2132,11 +2319,15 @@ async function quickMarkSP2D() {
 }
 
 function closeModalDetailSPP() {
+    const modal = document.getElementById('modal-detail-spp');
+    if (!modal || modal.classList.contains('hidden')) return true;
+    if (isMilestoneUpdating) return false;
     const pending = Object.keys(getChangedDetailMilestones()).length;
     if (pending > 0 && !confirm(`Ada ${pending} tahap yang diubah tapi belum disimpan.\n\nTutup tanpa menyimpan?`)) {
-        return;
+        return false;
     }
-    closeSmoothModal(document.getElementById('modal-detail-spp'));
+    closeSmoothModal(modal);
+    return true;
 }
 
 function copyDetailKontrak() {
@@ -2145,7 +2336,7 @@ function copyDetailKontrak() {
 }
 
 function editFromDetailModal() {
-    closeModalDetailSPP();
+    if (!closeModalDetailSPP()) return;
     if (currentDetailNoSpp) {
         openModalEditSPP(currentDetailNoSpp);
     }
@@ -2183,7 +2374,7 @@ function closeModalHapusSPP() {
 }
 
 function hapusFromDetailModal() {
-    closeModalDetailSPP();
+    if (!closeModalDetailSPP()) return;
     if (currentDetailNoSpp) {
         openModalHapusSPP(currentDetailNoSpp);
     }
@@ -2514,24 +2705,41 @@ async function handleUserSubmit(e) {
 }
 
 // ==========================================
-// DROPDOWN PT / SUPPLIER & JENIS ALAT (bisa tambah pilihan baru)
+// DROPDOWN PT / SUPPLIER, JENIS ALAT DAN JENIS KONTRAK
 // ==========================================
-let masterData = { suppliers: [], alat: [] };
-const MASTER_SELECTS = { supplier: 'input_nama_supplier', alat: 'input_jenis_alat' };
-const MASTER_PLACEHOLDERS = { supplier: '— Pilih PT / supplier —', alat: '— Pilih jenis alat / barang —' };
+let masterData = { supplier: [], alat: [], kontrak: [], ppn: [], pph: [] };
+let masterFormSeq = 0;
+const MASTER_SELECTS = {
+    supplier: 'input_nama_supplier', alat: 'input_jenis_alat', kontrak: 'input_jenis_kontrak',
+    ppn: 'input_tarif_ppn', pph: 'input_tarif_pph',
+};
+const MASTER_PLACEHOLDERS = {
+    supplier: '— Pilih PT / supplier —', alat: '— Pilih jenis alat / barang —', kontrak: '— Pilih jenis kontrak —',
+    ppn: 'Manual', pph: 'Manual',
+};
+
+function setJenisKontrakAvailable(available) {
+    document.getElementById('jenis-kontrak-field')?.classList.toggle('hidden', !available);
+    document.getElementById('detail-jenis-kontrak-field')?.classList.toggle('hidden', !available);
+    const select = document.getElementById(MASTER_SELECTS.kontrak);
+    if (select) select.disabled = !available;
+}
 
 function normalizeMasterName(val) {
     return String(val || '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-async function loadMasterData() {
+async function loadMasterData(seq) {
     try {
         const result = await apiFetchJson('/api/master-data');
-        if (result && result.success) {
-            masterData = { suppliers: result.suppliers || [], alat: result.alat || [] };
+        if (seq === masterFormSeq && result?.success) {
+            masterData = {
+                supplier: result.suppliers || [], alat: result.alat || [], kontrak: result.kontrak || [],
+                ppn: result.tarif?.ppn || [], pph: result.tarif?.pph || [],
+            };
         }
     } catch (err) {
-        showToast('Gagal memuat daftar PT / jenis alat: ' + err.message, 'error');
+        showToast('Gagal memuat daftar pilihan: ' + err.message, 'error');
     }
 }
 
@@ -2539,8 +2747,10 @@ async function loadMasterData() {
 function fillMasterSelect(type, selected) {
     const el = document.getElementById(MASTER_SELECTS[type]);
     if (!el) return;
-    const items = type === 'supplier' ? masterData.suppliers : masterData.alat;
-    const wanted = normalizeMasterName(selected);
+    const items = masterData[type];
+    // Dicocokkan persis: nama di spreadsheet yang beda huruf besar-kecil tidak boleh berganti sendiri saat Ubah
+    const wanted = String(selected ?? '').trim();
+    const label = (nama) => JENIS_PAJAK.includes(type) ? nama.replace('.', ',') + '%' : nama;
 
     el.innerHTML = '';
     const placeholder = items.length === 0 && type === 'supplier'
@@ -2549,18 +2759,18 @@ function fillMasterSelect(type, selected) {
     el.appendChild(new Option(placeholder, ''));
     let matched = '';
     items.forEach((nama) => {
-        el.appendChild(new Option(nama, nama));
-        if (wanted && normalizeMasterName(nama) === wanted) matched = nama;
+        el.appendChild(new Option(label(nama), nama));
+        if (wanted && nama === wanted) matched = nama;
     });
     if (wanted && !matched) {
-        matched = String(selected).trim();
-        el.appendChild(new Option(matched, matched));
+        matched = wanted;
+        el.appendChild(new Option(label(matched), matched));
     }
     el.value = matched;
     if (masterSearchOpen === type) renderMasterSearch(type);
 }
 
-// ===== Pencarian di dropdown PT / jenis alat =====
+// ===== Pencarian di dropdown =====
 // <select> tetap menyimpan nilainya; panel ini hanya menggantikan daftar bawaan browser.
 let masterSearchOpen = null;
 let masterSearchActive = -1;
@@ -2634,15 +2844,18 @@ function renderMasterSearch(type) {
         info.className = 'px-2.5 py-2 text-xs text-slate-500';
         info.textContent = kata.length ? 'Tidak ditemukan.' : 'Daftar masih kosong.';
         list.appendChild(info);
-        const ketikan = input.value.trim();
-        if (ketikan) {
-            tambahBaris(`+ Tambah "${ketikan.toUpperCase()}"`, 'font-semibold text-[#0e5935]', () => {
-                closeMasterSearch();
-                toggleMasterAdd(type, true);
-                const baru = document.getElementById(`master-add-input-${type}`);
-                if (baru) baru.value = ketikan;
-            });
-        }
+    }
+    const ketikan = input.value.trim();
+    const sama = cocok.some(nama => normalizeMasterName(nama) === normalizeMasterName(ketikan));
+    // "Kontrak lain" boleh ditambah meski pencarian juga menemukan "Kontrak Lainnya".
+    if (ketikan && !sama && (type === 'kontrak' || !cocok.length)) {
+        const namaBaru = type === 'kontrak' ? ketikan : ketikan.toUpperCase();
+        tambahBaris(`+ Tambah "${namaBaru}"`, 'font-semibold text-[#0e5935]', () => {
+            closeMasterSearch();
+            toggleMasterAdd(type, true);
+            const baru = document.getElementById(`master-add-input-${type}`);
+            if (baru) baru.value = namaBaru;
+        });
     }
     // Saat mencari, hasil pertama siap dipilih dengan Enter
     setMasterSearchActive(type, kata.length ? 0 : terpilih);
@@ -2708,14 +2921,16 @@ function initMasterSearch() {
 
 document.addEventListener('DOMContentLoaded', initMasterSearch);
 
-function prepareMasterSelects(supplier, alat) {
+function prepareMasterSelects(supplier = '', alat = '', kontrak = '', pajak = {}) {
+    const seq = ++masterFormSeq;
     closeMasterSearch();
-    toggleMasterAdd('supplier', false);
-    toggleMasterAdd('alat', false);
-    fillMasterSelect('supplier', supplier);
-    fillMasterSelect('alat', alat);
+    for (const [type, value] of Object.entries({ supplier, alat, kontrak, ppn: pajak?.ppn, pph: pajak?.pph })) {
+        toggleMasterAdd(type, false);
+        fillMasterSelect(type, value);
+    }
     // Ambil daftar terbaru (bisa saja rekan lain baru menambah PT), pilihan yang sedang aktif dipertahankan
-    loadMasterData().then(() => {
+    loadMasterData(seq).then(() => {
+        if (seq !== masterFormSeq) return;
         Object.keys(MASTER_SELECTS).forEach((type) => {
             const el = document.getElementById(MASTER_SELECTS[type]);
             fillMasterSelect(type, el ? el.value : '');
@@ -2724,6 +2939,7 @@ function prepareMasterSelects(supplier, alat) {
 }
 
 function toggleMasterAdd(type, show) {
+    if (show && JENIS_PAJAK.includes(type)) toggleMasterAdd(type === 'ppn' ? 'pph' : 'ppn', false);
     const box = document.getElementById(`master-add-box-${type}`);
     const btn = document.getElementById(`master-add-btn-${type}`);
     const input = document.getElementById(`master-add-input-${type}`);
@@ -2740,9 +2956,12 @@ async function saveMasterItem(type) {
     if (!isEditorUser()) return;
     const input = document.getElementById(`master-add-input-${type}`);
     const saveBtn = document.getElementById(`master-add-save-${type}`);
-    const nama = (input?.value || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (saveBtn?.disabled) return;
+    const seq = masterFormSeq;
+    const text = (input?.value || '').replace(/\s+/g, ' ').trim();
+    const nama = type === 'kontrak' ? text : text.toUpperCase();
     if (!nama) {
-        showToast('Ketik namanya dulu.', 'error');
+        showToast(JENIS_PAJAK.includes(type) ? 'Ketik tarifnya dulu.' : 'Ketik namanya dulu.', 'error');
         input?.focus();
         return;
     }
@@ -2759,12 +2978,15 @@ async function saveMasterItem(type) {
             showToast(result.message || 'Gagal menambah pilihan.', 'error');
             return;
         }
-        const list = type === 'supplier' ? masterData.suppliers : masterData.alat;
+        const list = masterData[type];
         if (!list.some((n) => normalizeMasterName(n) === normalizeMasterName(result.nama))) {
             list.push(result.nama);
-            list.sort((a, b) => a.localeCompare(b, 'id'));
+            if (JENIS_PAJAK.includes(type)) list.sort((a, b) => Number(a) - Number(b));
+            else if (type !== 'kontrak') list.sort((a, b) => a.localeCompare(b, 'id'));
         }
+        if (seq !== masterFormSeq) return;
         fillMasterSelect(type, result.nama);
+        pilihMaster(type, result.nama);
         const selectEl = document.getElementById(MASTER_SELECTS[type]);
         if (selectEl) selectEl.classList.remove(...SPP_ERROR_CLASSES);
         toggleMasterAdd(type, false);
@@ -2798,6 +3020,7 @@ function renderDetailDobel(row) {
     } else if (baris.length > 1) {
         textEl.innerText = `Nomor berkas ini muncul di ${baris.length} baris spreadsheet (baris ${daftarBaris(baris)}). `
             + `Yang tampil di sini adalah baris ${row._row_index}; ubah atau hapus dari sini hanya mengenai baris ini. `
+            + (row._catatan_ambigu ? 'Catatan disembunyikan sampai nomor unik. ' : '')
             + `Rapikan baris yang dobel: hapus yang ganda atau perbaiki nomornya.`;
     }
 }
@@ -2839,6 +3062,7 @@ function renderDobelAlert(dobel) {
 }
 
 function cariBerkasDobel(key) {
+    showFilterInTable('all');
     key = String(key).replace(/^(BAP|BAST|BAPP): /, '');
     const input = document.getElementById('figma-search-input');
     if (input) input.value = key;

@@ -20,7 +20,7 @@ class ActivityLogger
      *     old?: array|null, new?: array|null, user?: User|null, user_name?: string|null
      * } $options
      */
-    public function log(string $action, string $description, array $options = []): void
+    public function log(string $action, string $description, array $options = []): bool
     {
         try {
             $source = $options['source'] ?? 'web';
@@ -46,8 +46,12 @@ class ActivityLogger
                 'ip_address' => $request?->ip(),
                 'user_agent' => $request ? mb_substr((string) $request->userAgent(), 0, 255) : null,
             ]);
+
+            return true;
         } catch (Throwable $e) {
             Log::error('Gagal mencatat activity log: '.$e->getMessage(), ['action' => $action]);
+
+            return false;
         }
     }
 }
