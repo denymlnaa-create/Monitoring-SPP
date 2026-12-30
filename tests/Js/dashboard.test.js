@@ -23,7 +23,7 @@ function halaman(nama = 'dashboard') {
     context.apiFetchJson = (url, options) => new Promise((resolve, reject) => calls.push({ url, options, resolve, reject }));
     context.animateCountValue = (el, n) => { if (el) el.innerText = String(n); };
     const element = id => elements[id] = {
-        id, dataset: {}, hasAttribute: () => false, addEventListener() {}, focus() {},
+        id, dataset: {}, hasAttribute: () => false, addEventListener() {}, focus() {}, querySelector: () => null,
         dispatchEvent(e) { for (const fn of listeners[e.type] || []) fn({ target: this }); },
         classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {},
     };
@@ -58,6 +58,42 @@ test('Pajak dari nilai bruto, pembulatan, netto dan tarif nol', () => {
     assert.equal(ganti.pajak.ppn, '0');
     assert.equal(ganti.pajak.pph, '1.5');
     assert.equal(ganti.tarif_ppn, undefined);
+});
+
+test('Batas PPN dan PPh memakai sen dan hanya memblokir perubahan terkait', () => {
+    const { context } = halaman();
+    const awal = { no_spp: 'A1', nilai_tagihan: 'Rp 1.000.000', ppn: '800.000', pph: '300.000', nilai_sp2d: '900.000' };
+    const cek = (extra, changed = null) => context.collectSppRuleErrors({ ...awal, ...extra }, changed);
+    assert.match(cek({})[0].message, /Total PPN dan PPh/);
+    assert.equal(cek({ ppn: '1.000.000,01', pph: '' })[0].field, 'ppn');
+    assert.equal(cek({ ppn: '', pph: '1.000.001' })[0].field, 'pph');
+    assert.equal(cek({ pph: '200.000,01' }, ['pph'])[0].field, 'pph');
+    assert.equal(cek({}, ['nilai_tagihan'])[0].field, 'nilai_tagihan');
+    assert.equal(cek({}, ['uraian']).length, 0);
+    assert.equal(cek({ ket: 'SP2D' }, ['ket'])[0].field, 'pph');
+    assert.equal(cek({ ppn: '800.000,10', pph: '199.999,90' }).length, 0);
+    assert.equal(cek({ nilai_tagihan: '', nilai_sp2d: '' }).length, 0);
+});
+
+test('Peringatan pajak muncul saat mengetik dan hilang setelah dikoreksi tanpa mengubah SP2D manual', () => {
+    const { element } = halaman();
+    const isi = (key, value) => Object.assign(element('input_' + key), { value });
+    isi('tarif_ppn', '');
+    isi('tarif_pph', '');
+    isi('nilai_tagihan', '1.000.000');
+    const ppn = isi('ppn', '800.000');
+    const pph = isi('pph', '300.000');
+    const netto = isi('nilai_sp2d', '900.000');
+    const info = element('pajak-info');
+    const hitung = element('hitung-netto');
+    pph.dispatchEvent(new Event('input'));
+    assert.match(info.textContent, /Total PPN dan PPh/);
+    assert.equal(hitung.hidden, true);
+    ppn.value = '100.000';
+    ppn.dispatchEvent(new Event('input'));
+    assert.doesNotMatch(info.textContent, /melebihi/);
+    assert.equal(hitung.dataset.nominal, 'Rp 600.000');
+    assert.equal(netto.value, '900.000');
 });
 
 test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async () => {
@@ -148,16 +184,23 @@ test('SP2D Cepat menunggu pilihan petugas, mempertahankan nominal lama dan mengi
     const row = { no_spp: 'A1', no_sp2d: '0009', tgl_sp2d: '2026-01-03', nilai_tagihan: '11.100.000', ppn: '1.100.000', pph: '150.000' };
     context.row = row;
     run("allSPPRows = [row]; currentDetailNoSpp = 'A1'; currentYear = '2026'");
+    context.catatVersiSpp(element('modal-detail-spp'), { _versi: 'versi-awal' });
     context.siapkanSp2dCepat(row);
     assert.equal(nominal.value, '');
     assert.match(info.textContent, /Rp 9\.850\.000/);
     await context.quickMarkSP2D();
     assert.match(pesan, /Nilai SP2D wajib/);
     assert.equal(calls.length, 0);
+    row.pph = '10.000.000,01';
+    await context.quickMarkSP2D();
+    assert.match(pesan, /Total PPN dan PPh.*Ubah/);
+    assert.equal(calls.length, 0);
+    row.pph = '150.000';
     context.gunakanNetto(tombol);
     assert.equal(nominal.value, 'Rp 9.850.000');
     let pending = context.quickMarkSP2D();
     assert.equal(JSON.parse(calls[0].options.body).sp2d_otomatis, true);
+    assert.equal(JSON.parse(calls[0].options.body).versi, 'versi-awal');
     calls[0].resolve(null);
     await pending;
     nominal.value = '9.849.000';
@@ -176,6 +219,143 @@ test('SP2D Cepat menunggu pilihan petugas, mempertahankan nominal lama dan mengi
     assert.equal(nominal.value, '');
     assert.equal(tombol.hidden, true);
     assert.equal(tombol.dataset.nominal, '');
+});
+
+test('Versi diambil saat modal dibuka dan konflik mempertahankan isian sampai ditutup', async () => {
+    const { context, element, calls, run } = halaman();
+    const modal = element('modal-detail-spp');
+    let info;
+    const card = { prepend(p) { info = p; } };
+    modal.querySelector = sel => sel === '.modal-card' ? card : info;
+    context.document.createElement = () => ({ dataset: {}, setAttribute() {}, remove() { info = null; } });
+    context.showToast = () => {};
+    context.setTimeout = fn => { fn(); };
+    const row = { no_spp: 'A1', _versi: 'awal' };
+    context.catatVersiSpp(modal, row);
+    const nilai = element('quick-sp2d-nilai');
+    nilai.value = '440';
+    row._versi = 'versi-baru';
+    context.row = row;
+    run("allSPPRows = [row]; currentDetailNoSpp = 'A1'; currentYear = '2026'");
+    context.getChangedDetailMilestones = () => ({ buat_spp: '2026-10-01' });
+    const pending = context.saveDetailMilestones();
+    assert.equal(JSON.parse(calls[0].options.body).versi, 'awal');
+    calls[0].resolve({ success: false, baris_berubah: true });
+    await pending;
+    assert.match(info.textContent, /belum disimpan/);
+    assert.equal(nilai.value, '440');
+    context.openModalEditSPP = context.openModalHapusSPP = () => assert.fail('Versi lama diteruskan ke modal lain');
+    context.editFromDetailModal();
+    context.hapusFromDetailModal();
+    await context.saveDetailMilestones();
+    assert.equal(calls.length, 1);
+    let refreshed = null;
+    context.loadDashboardData = year => { refreshed = year; };
+    context.closeSmoothModal(modal);
+    assert.equal(refreshed, '2026');
+    assert.equal(info, null);
+    context.catatVersiSpp(modal, row);
+    assert.equal(context.refTarget('A1', modal.id).extra.versi, 'versi-baru');
+});
+
+test('Sesudah menyimpan tahapan, isian SP2D Cepat tidak terbawa ke baris pengganti', async () => {
+    const { context, element, run } = halaman();
+    element('modal-detail-spp');
+    context.loadDashboardData = async () => true;
+    run("currentDetailNoSpp = '#baris:3:awal'; allSPPRows = [{ _row_index: 3, _sidik: 'sesudah', no_spp: '001' }]");
+    let konflik = 0;
+    let dibuka = 0;
+    context.tampilkanKonflikSpp = () => { konflik++; };
+    context.openModalDetailSPP = () => { dibuka++; };
+    await context.muatDetailSetelahSimpan('#baris:3:awal', 'sesudah');
+    assert.equal(dibuka, 1);
+    run("allSPPRows = [{ _row_index: 3, _sidik: 'pengganti', no_spp: '002' }]");
+    await context.muatDetailSetelahSimpan('#baris:3:awal', 'sesudah');
+    assert.equal(dibuka, 1);
+    assert.equal(konflik, 1);
+});
+
+test('Ubah dan hapus juga mengirim versi untuk kunci unik maupun nomor baris', async () => {
+    const { context, element, run, calls } = halaman();
+    const form = element('modal-tambah-spp');
+    context.catatVersiSpp(form, { _versi: 'awal' });
+    assert.equal(context.refTarget('0001', form.id).extra.versi, 'awal');
+    const hapus = element('modal-hapus-spp');
+    context.catatVersiSpp(hapus, { _versi: 'versi-hapus' });
+    context.showToast = () => {};
+    run("targetHapusNoSpp = '#baris:3:sidik-lama'; currentYear = '2026'");
+    const pending = context.confirmHapusSPP();
+    const url = new URL(calls[0].url, 'http://localhost');
+    assert.equal(url.searchParams.get('versi'), 'versi-hapus');
+    assert.equal(url.searchParams.get('sidik'), 'sidik-lama');
+    assert.equal(url.searchParams.get('baris'), '3');
+    calls[0].resolve(null);
+    await pending;
+});
+
+test('Jenis SPP dan sumber dana bisa dicari, ditambah, dikosongkan, dan dipulihkan tanpa duplikasi', async () => {
+    const { context, calls, element, run } = halaman();
+    context.setTimeout = () => {};
+    context.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
+    context.document.createElement = () => ({
+        setAttribute() {}, addEventListener(type, handler) { this[type] = handler; },
+    });
+    const field = type => {
+        const select = Object.assign(element('input_' + type), {
+            options: [], appendChild(o) { this.options.push(o); }, dispatchEvent() {},
+        });
+        const list = Object.assign(element('master-search-list-' + type), {
+            children: [], appendChild(b) { this.children.push(b); },
+        });
+        Object.defineProperty(select, 'innerHTML', { set() { this.options = []; } });
+        Object.defineProperty(list, 'innerHTML', { set() { this.children = []; } });
+        const input = element('master-search-input-' + type);
+        element('master-add-box-' + type);
+        element('master-add-input-' + type);
+        return { select, search(query) {
+            input.value = query;
+            context.renderMasterSearch(type);
+            return list.children;
+        } };
+    };
+    const jenis = field('jenis_spp');
+    const sumber = field('sumber');
+    const load = async row => {
+        context.prepareMasterSelects(row);
+        calls.at(-1).resolve({ success: true, jenis_spp: ['SPP-LS', 'KONTRAKTUAL'], sumber: ['RM', 'RK', 'PNBP', 'PHLN'] });
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    await load();
+    assert.equal(jenis.select.value, 'SPP-LS');
+    assert.equal(sumber.select.value, 'RM');
+    assert.deepEqual(jenis.search('SPP- LS').map(b => b.textContent), ['SPP-LS']);
+    assert.equal(sumber.search('rupiah')[0].textContent, 'RM (Rupiah Murni)');
+    sumber.search('')[0].click();
+    assert.equal(sumber.select.value, '');
+    for (const [type, control, nama] of [['jenis_spp', jenis, 'SPP-UJI'], ['sumber', sumber, 'UJI']]) {
+        control.search(nama.toLowerCase()).at(-1).click();
+        const pending = context.saveMasterItem(type);
+        const post = calls.at(-1);
+        assert.equal(post.url, '/api/master-data/' + type);
+        assert.deepEqual(JSON.parse(post.options.body), { nama });
+        post.resolve({ success: true, created: true, nama });
+        await pending;
+        assert.equal(control.select.value, nama);
+    }
+    await load({ jenis_spp: 'SPP LS', sumber: 'Data lama' });
+    assert.equal(jenis.select.value, 'SPP-LS');
+    assert.equal(sumber.select.value, 'Data lama');
+    assert.equal(run("masterData.sumber.includes('Data lama')"), false);
+    await load({ jenis_spp: '', sumber: null });
+    assert.equal(jenis.select.value, '');
+    assert.equal(sumber.select.value, '');
+    context.localStorage = { getItem: () => JSON.stringify({ values: { jenis_spp: 'SPP- LS', sumber: 'PHLN' } }) };
+    context.restoreSppDraft({});
+    assert.equal(jenis.select.value, 'SPP-LS');
+    assert.equal(sumber.select.value, 'PHLN');
+    calls.at(-1).resolve({ success: true, jenis_spp: ['SPP-LS'], sumber: ['RM', 'PHLN'] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sumber.select.value, 'PHLN');
 });
 
 test('Jenis kontrak dapat dicari, ditambah dari hasil parsial, dan otomatis dipilih', async () => {
@@ -200,7 +380,7 @@ test('Jenis kontrak dapat dicari, ditambah dari hasil parsial, dan otomatis dipi
     context.document.createElement = () => ({
         setAttribute() {}, addEventListener(type, handler) { this[type] = handler; },
     });
-    run("prepareMasterSelects('', '', 'RPATA')");
+    run("prepareMasterSelects({ jenis_kontrak: 'RPATA' })");
     calls[0].resolve({ success: true, kontrak: ['Reguler', 'RPATA', 'Kontrak Lainnya'] });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(select.value, 'RPATA');

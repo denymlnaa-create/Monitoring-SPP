@@ -12,6 +12,20 @@ function senPajak(raw) {
     return BigInt(bulat + sen.padEnd(2, '0'));
 }
 
+// Cek juga satu pajak yang sudah melebihi tagihan meski pajak lainnya belum diisi.
+function cekBatasPajak(row, changedKeys = null) {
+    const diubah = ['nilai_tagihan', 'ppn', 'pph'].filter(k => changedKeys === null || changedKeys.includes(k));
+    const terbit = changedKeys?.includes('ket') && String(row.ket ?? '').trim().toUpperCase() === 'SP2D';
+    if (!diubah.length && !terbit) return null;
+
+    const tagihan = senPajak(row.nilai_tagihan);
+    const ppn = senPajak(row.ppn) ?? 0n;
+    const pph = senPajak(row.pph) ?? 0n;
+    if (tagihan === null || ppn + pph <= tagihan) return null;
+    const field = diubah.length === 1 ? diubah[0] : (ppn > tagihan ? 'ppn' : 'pph');
+    return { field, message: 'Total PPN dan PPh tidak boleh melebihi nilai tagihan.' };
+}
+
 // Hitung dengan bilangan bulat agar pembulatan tepat setengah rupiah konsisten dengan server.
 function hitungPajakSpp(values) {
     const ppnAuto = Boolean(values.tarif_ppn);
@@ -125,9 +139,11 @@ function perbaruiPajak(hitungUlang = true) {
             field.classList.remove(...SPP_ERROR_CLASSES);
         }
     }
-    info.classList.toggle('text-amber-600', !!hasil.error);
-    info.classList.toggle('text-slate-500', !hasil.error);
-    info.textContent = hasil.error || (hasil.dasar ? `Dasar PPh ${hasil.dasar}. ` : '') +
+    const batas = cekBatasPajak({ nilai_tagihan: baca('nilai_tagihan'), ppn: baca('ppn'), pph: baca('pph') });
+    const pesan = batas?.message || hasil.error;
+    info.classList.toggle('text-amber-600', !!pesan);
+    info.classList.toggle('text-slate-500', !pesan);
+    info.textContent = pesan || (hasil.dasar ? `Dasar PPh ${hasil.dasar}. ` : '') +
         (hasil.otomatis.ppn || hasil.otomatis.pph
             ? 'Nominal otomatis dibulatkan ke rupiah terdekat. Pilih Manual untuk menyesuaikan.'
             : 'Pilih tarif untuk menghitung otomatis atau ketik nominal secara manual.');
@@ -142,8 +158,7 @@ function pakaiContohPajak() {
 }
 
 document.addEventListener('input', (e) => {
-    if (['input_nilai_tagihan', 'input_ppn'].includes(e.target.id)) perbaruiPajak();
-    if (e.target.id === 'input_pph') perbaruiNetto();
+    if (['input_nilai_tagihan', 'input_ppn', 'input_pph'].includes(e.target.id)) perbaruiPajak();
     if (['input_nilai_sp2d', 'quick-sp2d-nilai'].includes(e.target.id)) delete e.target.dataset.dariEstimasi;
 });
 document.addEventListener('change', (e) => {

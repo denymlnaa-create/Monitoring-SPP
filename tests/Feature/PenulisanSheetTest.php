@@ -9,8 +9,11 @@ use App\Support\SppKey;
 use Google\Service\Exception as GoogleServiceException;
 use Google\Service\Sheets;
 use Google\Service\Sheets\AppendValuesResponse;
+use Google\Service\Sheets\BatchUpdateSpreadsheetRequest;
 use Google\Service\Sheets\BatchUpdateValuesRequest;
+use Google\Service\Sheets\Resource\Spreadsheets;
 use Google\Service\Sheets\Resource\SpreadsheetsValues;
+use Google\Service\Sheets\Spreadsheet;
 use Google\Service\Sheets\UpdateValuesResponse;
 use Google\Service\Sheets\ValueRange;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -82,6 +85,62 @@ class PenulisanSheetTest extends TestCase
     protected function cellsWithOption(string $option): array
     {
         return array_merge([], ...array_map(fn ($c) => $c['cells'], array_filter($this->batchCalls, fn ($c) => $c['option'] === $option)));
+    }
+
+    public function test_spp_ls_tanpa_spasi_di_z_dan_sumber_di_aa_saat_tambah_dan_edit(): void
+    {
+        $sheets = $this->fakeSheets($this->existingRow());
+        $sheets->shouldReceive('getSheetIdByTitle')->with('2026')->andReturn(0);
+        $sheets->shouldReceive('addJenisSppToSheetValidation')->once()->with('SPP-LS', '2026');
+        $sheets->addRow('2026', ['no_urut' => 5, 'jenis_spp' => 'SPP-LS', 'sumber' => 'RK']);
+        $this->assertSame("'SPP-LS", $this->appendCalls[0]['values'][25]);
+        $this->assertSame("'RK", $this->appendCalls[0]['values'][26]);
+        $sheets->updateRowByNoSpp('2026', '00155T', ['jenis_spp' => 'SPP-LS', 'sumber' => 'PHLN'], 5);
+        $this->assertSame(['2026!Z5' => "'SPP-LS", '2026!AA5' => "'PHLN"], $this->allCells());
+    }
+
+    public function test_dropdown_z_hanya_menambah_pilihan_yang_belum_ada_pada_aturan_daftar(): void
+    {
+        $sheets = $this->fakeSheets($this->existingRow());
+        $api = $sheets->getSheetsService()->spreadsheets = Mockery::mock(Spreadsheets::class);
+        $meta = new Spreadsheet(['sheets' => array_map(fn ($title, $cols) => [
+            'properties' => ['title' => $title, 'gridProperties' => ['columnCount' => $cols]],
+        ], ['2026', '2027', '2028', 'Rekap'], [37, 26, 10, 37])]);
+        $header = fn ($text) => ['values' => [['formattedValue' => $text]]];
+        $rule = fn ($items) => ['values' => [['dataValidation' => [
+            'condition' => ['type' => 'ONE_OF_LIST', 'values' => array_map(fn ($v) => ['userEnteredValue' => $v], $items)],
+            'strict' => true, 'showCustomUi' => true, 'inputMessage' => 'Pilih jenis',
+        ]]]];
+        $old = $rule(['SPP- LS', 'SPP LS', 'KONTRAKTUAL']);
+        $other = ['values' => [['dataValidation' => ['condition' => ['type' => 'ONE_OF_RANGE']]]]];
+        $grid = new Spreadsheet(['sheets' => [
+            ['properties' => ['sheetId' => 0], 'data' => [['rowData' => [
+                $header('JENIS SPP'), $old, $old, [], $other, $rule(['SPP-LS']), $rule(['LAIN']),
+            ]]]],
+            ['properties' => ['sheetId' => 1], 'data' => [['rowData' => [$header('LAIN'), $old]]]],
+        ]]);
+        $api->shouldReceive('get')->once()->with('dummy', Mockery::on(fn ($p) => ! isset($p['ranges'])))->andReturn($meta);
+        $api->shouldReceive('get')->once()->with('dummy', Mockery::on(fn ($p) =>
+            ($p['ranges'] ?? []) === ["'2026'!Z1:Z", "'2027'!Z1:Z"]))->andReturn($grid);
+        $api->shouldReceive('batchUpdate')->once()->andReturnUsing(function ($id, BatchUpdateSpreadsheetRequest $body) {
+            $requests = $body->getRequests();
+            $this->assertCount(2, $requests);
+            foreach ([[1, 3, ['SPP- LS', 'SPP LS', 'KONTRAKTUAL', 'SPP-LS']], [6, 7, ['LAIN', 'SPP-LS']]] as $i => [$start, $end, $expected]) {
+                $set = $requests[$i]->getSetDataValidation();
+                $range = $set->getRange();
+                $this->assertSame([0, $start, $end, 25, 26], [
+                    $range->getSheetId(), $range->getStartRowIndex(), $range->getEndRowIndex(),
+                    $range->getStartColumnIndex(), $range->getEndColumnIndex(),
+                ]);
+                $rule = $set->getRule();
+                $this->assertTrue($rule->getStrict());
+                $this->assertTrue($rule->getShowCustomUi());
+                $this->assertSame('Pilih jenis', $rule->getInputMessage());
+                $this->assertSame($expected, array_map(fn ($v) => $v->getUserEnteredValue(), $rule->getCondition()->getValues()));
+            }
+        });
+
+        $sheets->addJenisSppToSheetValidation('SPP-LS');
     }
 
     public function test_parse_currency_format_indonesia(): void

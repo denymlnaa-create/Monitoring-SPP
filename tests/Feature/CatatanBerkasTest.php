@@ -66,6 +66,21 @@ class CatatanBerkasTest extends TestCase
         ], $extra);
     }
 
+    public function test_catatan_berubah_tanpa_perubahan_di_sheet_tetap_terlindungi(): void
+    {
+        $rows = ['B1' => $this->row('B1')];
+        $this->fakeSheets($rows);
+        $editor = User::factory()->create(['role' => 'editor']);
+        $awal = $this->actingAs($editor)->versiSpp('B1');
+        $this->putJson('/api/spp/B1', $awal + ['catatan' => 'Periksa dokumen'])->assertOk();
+        $this->actingAs(User::factory()->create(['role' => 'editor']))
+            ->putJson('/api/spp/B1', $awal + ['catatan' => 'Catatan lain'])->assertConflict();
+        $this->deleteJson('/api/spp/B1', $awal)->assertConflict();
+        $this->assertSame('Periksa dokumen', SppCatatan::findFor('2026', 'B1')?->catatan);
+        $this->assertSame(1, ActivityLog::where('action', 'spp_catatan')->count());
+        $this->assertArrayHasKey('B1', $rows);
+    }
+
     public function test_ditolak_tanpa_catatan_ditolak_server(): void
     {
         $rows = [];
@@ -88,30 +103,30 @@ class CatatanBerkasTest extends TestCase
         $editor = User::factory()->create(['role' => 'editor', 'name' => 'Dika']);
 
         // Ubah sebagian: hanya catatan yang dikirim
-        $this->actingAs($editor)->putJson('/api/spp/B1', ['year' => '2026', 'catatan' => 'Menunggu TTD PPK'])->assertOk();
+        $this->actingAs($editor)->putJson('/api/spp/B1', $this->versiSpp('B1') + ['year' => '2026', 'catatan' => 'Menunggu TTD PPK'])->assertOk();
         $row = collect($this->actingAs($editor)->getJson('/api/spp?year=2026')->json('data'))->firstWhere('no_spp', 'B1');
         $this->assertSame('Menunggu TTD PPK', $row['_catatan']);
         $this->assertSame('Dika', $row['_catatan_oleh']);
         $this->assertSame(1, ActivityLog::where('action', 'spp_catatan')->count());
 
         // Status Ditolak boleh tanpa kirim catatan karena catatan lama sudah ada
-        $this->actingAs($editor)->putJson('/api/spp/B1', ['year' => '2026', 'ket' => 'DITOLAK'])->assertOk();
+        $this->actingAs($editor)->putJson('/api/spp/B1', $this->versiSpp('B1') + ['year' => '2026', 'ket' => 'DITOLAK'])->assertOk();
 
         // Ganti NO SPP: catatan ikut pindah
-        $this->actingAs($editor)->putJson('/api/spp/B1', ['year' => '2026', 'no_spp' => 'B2'])->assertOk();
+        $this->actingAs($editor)->putJson('/api/spp/B1', $this->versiSpp('B1') + ['year' => '2026', 'no_spp' => 'B2'])->assertOk();
         $this->assertNull(SppCatatan::findFor('2026', 'B1'));
         $this->assertSame('Menunggu TTD PPK', SppCatatan::findFor('2026', 'B2')->catatan);
 
         // Berkas sudah Ditolak: catatan tidak boleh dikosongkan
-        $this->actingAs($editor)->putJson('/api/spp/B2', ['year' => '2026', 'catatan' => ''])->assertStatus(422);
+        $this->actingAs($editor)->putJson('/api/spp/B2', $this->versiSpp('B2') + ['year' => '2026', 'catatan' => ''])->assertStatus(422);
         $this->assertNotNull(SppCatatan::findFor('2026', 'B2'));
 
         // Kembali ke proses: catatan boleh dikosongkan
-        $this->actingAs($editor)->putJson('/api/spp/B2', ['year' => '2026', 'ket' => '', 'catatan' => ''])->assertOk();
+        $this->actingAs($editor)->putJson('/api/spp/B2', $this->versiSpp('B2') + ['year' => '2026', 'ket' => '', 'catatan' => ''])->assertOk();
         $this->assertNull(SppCatatan::findFor('2026', 'B2'));
 
-        $this->actingAs($editor)->putJson('/api/spp/B2', ['year' => '2026', 'catatan' => 'Lagi'])->assertOk();
-        $this->actingAs($editor)->deleteJson('/api/spp/B2?year=2026')->assertOk();
+        $this->actingAs($editor)->putJson('/api/spp/B2', $this->versiSpp('B2') + ['year' => '2026', 'catatan' => 'Lagi'])->assertOk();
+        $this->actingAs($editor)->deleteJson('/api/spp/B2?year=2026', $this->versiSpp('B2'))->assertOk();
         $this->assertSame(0, SppCatatan::count());
     }
 
@@ -122,7 +137,7 @@ class CatatanBerkasTest extends TestCase
         SppCatatan::create(['tahun' => '2026', 'no_spp' => 'C1', 'no_spp_key' => 'c1', 'catatan' => 'lama']);
 
         $this->actingAs(User::factory()->create(['role' => 'editor']))
-            ->putJson('/api/spp/C1', ['year' => '2026', 'ket' => 'DITOLAK', 'catatan' => ''])
+            ->putJson('/api/spp/C1', $this->versiSpp('C1') + ['year' => '2026', 'ket' => 'DITOLAK', 'catatan' => ''])
             ->assertStatus(422);
         $this->assertSame('lama', SppCatatan::findFor('2026', 'C1')->catatan);
     }

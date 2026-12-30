@@ -86,17 +86,22 @@ class SppKey
     }
 
     /**
-     * Sidik jari seluruh kolom satu baris. Berkas tanpa kunci unik (tanpa NO SPP/BA, atau nomornya dobel)
-     * diubah lewat nomor barisnya; sidik jari memastikan baris itu belum bergeser atau diubah orang lain.
+     * Sidik jari seluruh kolom satu baris untuk pemeriksaan terakhir sebelum menulis ke Sheets.
      */
     public static function sidik(array $row): string
     {
         $values = [];
         foreach (GoogleSheetsService::FIELD_KEYS as $field) {
-            $values[] = self::clean($row[$field] ?? '');
+            $values[] = (string) ($row[$field] ?? '');
         }
 
         return substr(hash('sha256', (string) json_encode($values, JSON_UNESCAPED_UNICODE)), 0, 20);
+    }
+
+    /** Catatan dan pilihan tarif disimpan terpisah dari sel Google Sheets. */
+    public static function versi(string $year, ?int $tabId, string $sidik, ?string $catatan, ?array $pajak): string
+    {
+        return hash('sha256', json_encode([$year, $tabId, $sidik, $catatan, $pajak], JSON_THROW_ON_ERROR));
     }
 
     /**

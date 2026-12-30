@@ -7,6 +7,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SPPController;
 use App\Http\Controllers\SheetsController;
 use App\Http\Controllers\UserController;
+use App\Http\Middleware\LockSppYear;
 
 /*
 |--------------------------------------------------------------------------
@@ -17,8 +18,11 @@ use App\Http\Controllers\UserController;
 Route::middleware('auth')->group(function () {
     // Akses Baca (Admin, Editor & Read Only)
     Route::get('/status', [SheetsController::class, 'getStatus']);
-    Route::get('/spp', [SPPController::class, 'listSPP']);
-    Route::get('/spp/{no_spp}', [SPPController::class, 'getSPP']);
+    // Pembacaan daftar juga menyinkronkan data lokal, termasuk perpindahan catatan.
+    Route::middleware(LockSppYear::class)->group(function () {
+        Route::get('/spp', [SPPController::class, 'listSPP']);
+        Route::get('/spp/{no_spp}', [SPPController::class, 'getSPP']);
+    });
     Route::get('/master-data', [MasterDataController::class, 'index']);
 
     // Ganti password akun sendiri (semua peran)
@@ -26,11 +30,14 @@ Route::middleware('auth')->group(function () {
 
     // Akses Tulis Data SPP (Admin & Editor)
     Route::middleware('editor')->group(function () {
-        Route::post('/spp', [SPPController::class, 'createSPP']);
-        Route::put('/spp/{no_spp}', [SPPController::class, 'updateSPP']);
-        Route::post('/spp/milestone', [SPPController::class, 'updateMilestone']);
-        Route::delete('/spp/{no_spp}', [SPPController::class, 'deleteSPP']);
-        Route::post('/master-data/{type}', [MasterDataController::class, 'store'])->whereIn('type', ['supplier', 'alat', 'kontrak', 'ppn', 'pph']);
+        Route::middleware(LockSppYear::class)->group(function () {
+            Route::post('/spp', [SPPController::class, 'createSPP']);
+            Route::put('/spp/{no_spp}', [SPPController::class, 'updateSPP']);
+            Route::post('/spp/milestone', [SPPController::class, 'updateMilestone']);
+            Route::delete('/spp/{no_spp}', [SPPController::class, 'deleteSPP']);
+        });
+        Route::post('/master-data/{type}', [MasterDataController::class, 'store'])
+            ->whereIn('type', ['supplier', 'alat', 'kontrak', 'jenis_spp', 'sumber', 'ppn', 'pph']);
     });
 
     // Akses Penuh Admin (Kelola Akun Pengguna & Tambah Sheet Tahun)

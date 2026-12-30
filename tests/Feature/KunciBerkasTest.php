@@ -92,6 +92,55 @@ class KunciBerkasTest extends TestCase
         return User::factory()->create(['role' => 'editor']);
     }
 
+    public function test_versi_wajib_dan_perubahan_langsung_di_sheet_hanya_memblokir_berkas_itu(): void
+    {
+        $rows = [$this->row(['no_spp' => 'A1']), $this->row(['no_spp' => 'A2'])];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $awal = $this->versiSpp('A1');
+        $lain = $this->versiSpp('A2');
+        $this->getJson('/api/spp/A1')->assertJsonPath('data._versi', $awal['versi']);
+        $this->putJson('/api/spp/A1', ['uraian' => 'Tanpa versi'])->assertConflict();
+        $this->deleteJson('/api/spp/A1')->assertConflict();
+        $this->postJson('/api/spp/milestone', ['no_spp' => 'A1', 'stage' => 'buat_spp', 'date' => '2026-11-01'])
+            ->assertConflict();
+        $rows[0]['uraian'] = 'Koreksi di spreadsheet';
+        $this->putJson('/api/spp/A1', $awal + ['uraian' => 'Dari form lama'])
+            ->assertConflict()->assertJsonPath('baris_berubah', true);
+        $this->postJson('/api/spp/milestone', $awal + ['no_spp' => 'A1', 'stage' => 'buat_spp', 'date' => '2026-11-01'])
+            ->assertConflict();
+        $this->putJson('/api/spp/A2', $lain + ['uraian' => 'Perubahan A2'])->assertOk();
+        $this->assertSame('Koreksi di spreadsheet', $rows[0]['uraian']);
+        $this->assertSame('', $rows[0]['buat_spp']);
+        $this->assertSame('Perubahan A2', $rows[1]['uraian']);
+    }
+
+    public function test_kunci_tab_berlaku_sejak_baca_hingga_selesai_tulis_dan_dilepas_kembali(): void
+    {
+        $row = $this->row(['no_spp' => 'A1', '_row_index' => 2]);
+        $sheets = Mockery::mock(GoogleSheetsService::class)->makePartial();
+        $this->app->instance(GoogleSheetsService::class, $sheets);
+        $bisaMasuk = static fn ($tahun) => \Illuminate\Support\Facades\Cache::lock("spp-tab-{$tahun}", 10)->get(fn () => true);
+        $urutan = [];
+        $sheets->shouldReceive('getAllRows')->andReturnUsing(function () use (&$urutan, &$row, $bisaMasuk) {
+            $urutan[] = ['baca', $bisaMasuk('2026')];
+            return [$row];
+        });
+        $sheets->shouldReceive('updateRowByNoSpp')->once()->andReturnUsing(function ($tahun, $key, $data, $baris, $sidik) use (&$urutan, &$row, $bisaMasuk) {
+            $urutan[] = ['tulis', $bisaMasuk($tahun), $bisaMasuk('2027'), $sidik === SppKey::sidik($row)];
+            $row['uraian'] = $data['uraian'];
+            return true;
+        });
+        $this->actingAs($this->editor());
+        $awal = $this->versiSpp('A1');
+        $urutan = [];
+        $this->putJson('/api/spp/A1', $awal + ['uraian' => 'Ubah'])->assertOk();
+        $this->assertSame([['baca', false], ['tulis', false, true, true], ['baca', false]], $urutan);
+        $this->assertTrue($bisaMasuk('2026'));
+        $this->putJson('/api/spp/A1', $awal + ['uraian' => 'Ubah lagi'])->assertConflict();
+        $this->assertTrue($bisaMasuk('2026'));
+    }
+
     public function test_urutan_kunci_spp_lalu_bap_bast_bapp(): void
     {
         $this->assertSame('00155T', SppKey::of(['no_spp' => ' 00155T ', 'no_bap' => 'X']));
@@ -142,20 +191,20 @@ class KunciBerkasTest extends TestCase
 
         $this->actingAs($editor)->getJson('/api/spp/' . $this->param('BAP: 03/BAP/2026') . '?year=2026')->assertOk();
 
-        $this->actingAs($editor)->putJson('/api/spp/' . $this->param('BAP: 03/BAP/2026'), ['year' => '2026', 'uraian' => 'Termin 2'])
+        $this->actingAs($editor)->putJson('/api/spp/' . $this->param('BAP: 03/BAP/2026'), $this->versiSpp('BAP: 03/BAP/2026') + ['year' => '2026', 'uraian' => 'Termin 2'])
             ->assertOk();
         $this->assertSame('Termin 2', $rows[0]['uraian']);
 
-        $this->actingAs($editor)->postJson('/api/spp/milestone', [
+        $this->actingAs($editor)->postJson('/api/spp/milestone', $this->versiSpp('BAP: 03/BAP/2026') + [
             'year' => '2026', 'no_spp' => 'BAP: 03/BAP/2026', 'stage' => 'buat_spp', 'date' => '2026-12-17',
         ])->assertOk();
         $this->assertSame('2026-12-17', $rows[0]['buat_spp']);
 
         // Menghapus NO BAP tanpa pengganti → berkas tak punya pengenal, ditolak
-        $this->actingAs($editor)->putJson('/api/spp/' . $this->param('BAP: 03/BAP/2026'), ['year' => '2026', 'no_bap' => ''])
+        $this->actingAs($editor)->putJson('/api/spp/' . $this->param('BAP: 03/BAP/2026'), $this->versiSpp('BAP: 03/BAP/2026') + ['year' => '2026', 'no_bap' => ''])
             ->assertStatus(422)->assertJsonValidationErrors('no_spp');
 
-        $this->actingAs($editor)->deleteJson('/api/spp/' . $this->param('BAP: 03/BAP/2026') . '?year=2026')->assertOk();
+        $this->actingAs($editor)->deleteJson('/api/spp/' . $this->param('BAP: 03/BAP/2026') . '?year=2026', $this->versiSpp('BAP: 03/BAP/2026'))->assertOk();
         $this->assertSame([], $rows);
     }
 
@@ -167,7 +216,7 @@ class KunciBerkasTest extends TestCase
         $this->actingAs($editor)->getJson('/api/spp?year=2026')->assertOk();
         SppCatatan::create(['tahun' => '2026', 'no_spp' => 'BAP: 03/BAP/2026', 'no_spp_key' => SppRecord::keyOf('BAP: 03/BAP/2026'), 'catatan' => 'penting']);
 
-        $this->actingAs($editor)->putJson('/api/spp/' . $this->param('BAP: 03/BAP/2026'), ['year' => '2026', 'no_spp' => '00200t'])
+        $this->actingAs($editor)->putJson('/api/spp/' . $this->param('BAP: 03/BAP/2026'), $this->versiSpp('BAP: 03/BAP/2026') + ['year' => '2026', 'no_spp' => '00200t'])
             ->assertOk();
 
         $this->assertSame('00200T', $rows[0]['no_spp']);
@@ -221,7 +270,7 @@ class KunciBerkasTest extends TestCase
         $this->assertSame('', $rows[0]['buat_spp']);
 
         // Berkas yang tidak dobel tetap bisa diubah
-        $this->actingAs($editor)->putJson('/api/spp/2000', ['year' => '2026', 'uraian' => 'ganti'])->assertOk();
+        $this->actingAs($editor)->putJson('/api/spp/2000', $this->versiSpp('2000') + ['year' => '2026', 'uraian' => 'ganti'])->assertOk();
     }
 
     /** Ambil [baris, sidik] baris ke-$i dari daftar yang dikirim ke halaman. */
@@ -229,7 +278,7 @@ class KunciBerkasTest extends TestCase
     {
         $row = $this->actingAs($user)->getJson('/api/spp?year=2026')->assertOk()->json("data.{$i}");
 
-        return ['baris' => $row['_row_index'], 'sidik' => $row['_sidik']];
+        return ['baris' => $row['_row_index'], 'sidik' => $row['_sidik'], 'versi' => $row['_versi']];
     }
 
     public function test_berkas_dobel_diubah_dan_dihapus_lewat_nomor_baris(): void
@@ -256,7 +305,7 @@ class KunciBerkasTest extends TestCase
 
         // Hapus baris kedua: baris pertama & catatannya tetap, dan tidak tercatat sebagai "ditambahkan di spreadsheet"
         $t = $this->target($editor, 1);
-        $this->actingAs($editor)->deleteJson("/api/spp/baris-3?year=2026&baris={$t['baris']}&sidik={$t['sidik']}")->assertOk();
+        $this->actingAs($editor)->deleteJson("/api/spp/baris-3?year=2026&baris={$t['baris']}&sidik={$t['sidik']}&versi={$t['versi']}")->assertOk();
         $this->assertCount(1, $rows);
         $this->assertSame('K-A', $rows[0]['nomor_kontrak']);
         $this->assertSame('cek dobel', SppCatatan::findFor('2026', '1747')?->catatan);
@@ -311,7 +360,7 @@ class KunciBerkasTest extends TestCase
 
         $this->actingAs($editor)->putJson('/api/spp/baris-2', ['year' => '2026', 'no_spp' => '1'] + $t)
             ->assertStatus(409)->assertJsonPath('baris_berubah', true);
-        $this->actingAs($editor)->deleteJson("/api/spp/baris-2?year=2026&baris={$t['baris']}&sidik={$t['sidik']}")
+        $this->actingAs($editor)->deleteJson("/api/spp/baris-2?year=2026&baris={$t['baris']}&sidik={$t['sidik']}&versi={$t['versi']}")
             ->assertStatus(409);
         $this->assertSame([['EP-02', '']], array_map(fn ($r) => [$r['nomor_kontrak'], $r['no_spp']], $rows));
     }
@@ -437,7 +486,7 @@ class KunciBerkasTest extends TestCase
             ->assertJsonPath('metrics.dobel.0.baris', [2, 3, 4])
             ->assertJsonPath('data.1._catatan', null)
             ->assertJsonPath('data.2._catatan', null);
-        $this->putJson('/api/spp/baris-3', ['baris' => 3, 'sidik' => SppKey::sidik($rows[1]), 'catatan' => 'baru'])
+        $this->putJson('/api/spp/baris-3', $this->versiSpp('12T') + ['baris' => 3, 'sidik' => SppKey::sidik($rows[1]), 'catatan' => 'baru'])
             ->assertUnprocessable()->assertJsonValidationErrors('catatan');
         $this->assertSame('lama', SppCatatan::findFor('2026', '12T')?->catatan);
     }

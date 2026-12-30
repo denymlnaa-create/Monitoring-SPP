@@ -5,7 +5,13 @@
         <i class="fa-solid fa-plus text-[10px]"></i> Tambah {{ $label }} baru
     </button>
     <div id="master-add-box-{{ $type }}" class="hidden mt-1.5 p-2 bg-slate-50 border border-slate-200 rounded-xl">
-        <p class="text-[10px] text-slate-500 mb-1">Belum ada di daftar? Ketik nama {{ $label }} baru:</p>
+        <p class="text-[10px] text-slate-500 mb-1">
+            @if ($type === 'jenis_spp')
+                Pilihan baru juga ditambahkan ke dropdown kolom Z di tab tahun yang sudah memakainya.
+            @else
+                Ketik nama {{ $label }} baru.
+            @endif
+        </p>
         <div class="flex items-center gap-1.5">
             <input type="text" id="master-add-input-{{ $type }}" maxlength="255" placeholder="{{ $placeholder }}"
                 onkeydown="if (event.key === 'Enter') { event.preventDefault(); saveMasterItem('{{ $type }}'); } else if (event.key === 'Escape') { event.preventDefault(); toggleMasterAdd('{{ $type }}', false); }"

@@ -23,15 +23,27 @@ class PajakSpp
         return preg_match('/^\d+\.\d{1,2}$/D', $text) ? BigDecimal::of($text) : null;
     }
 
-    public static function errors(array $row, ?array $pilihan, bool $cekNetto = false): array
+    /** $changed berisi kolom yang dikirim saat edit. Data lama tidak menghalangi edit kolom lain. */
+    public static function errors(array $row, ?array $pilihan, bool $cekNetto = false, ?array $changed = null): array
     {
+        $tagihan = self::uang($row['nilai_tagihan'] ?? null);
+        $ppn = self::uang($row['ppn'] ?? null);
+        $pph = self::uang($row['pph'] ?? null);
+        $kolom = ['nilai_tagihan', 'ppn', 'pph'];
+        $diubah = $changed === null ? $kolom : array_intersect($kolom, $changed);
+        $terbit = in_array('ket', $changed ?? [], true) && strtoupper(trim((string) ($row['ket'] ?? ''))) === 'SP2D';
+
+        // Bandingkan hanya nominal yang diketahui. Isian kosong tetap kosong di spreadsheet.
+        if (($diubah || $terbit) && $tagihan && ($ppn ?? BigDecimal::zero())->plus($pph ?? 0)->isGreaterThan($tagihan)) {
+            $field = count($diubah) === 1 ? reset($diubah) : ($ppn?->isGreaterThan($tagihan) ? 'ppn' : 'pph');
+
+            return [$field => 'Total PPN dan PPh tidak boleh melebihi nilai tagihan.'];
+        }
+
         if ($cekNetto) {
-            $bruto = self::uang($row['nilai_tagihan'] ?? null);
-            $ppn = self::uang($row['ppn'] ?? null);
-            $pph = self::uang($row['pph'] ?? null);
             $netto = self::uang($row['nilai_sp2d'] ?? null);
-            if (!$bruto || !$ppn || !$pph || !$netto?->isPositive()
-                || !$netto->isEqualTo($bruto->minus($ppn)->minus($pph))) {
+            if (!$tagihan || !$ppn || !$pph || !$netto?->isPositive()
+                || !$netto->isEqualTo($tagihan->minus($ppn)->minus($pph))) {
                 return ['nilai_sp2d' => 'Netto tidak sesuai tagihan dikurangi PPN dan PPh. Periksa data terbaru atau isi manual sesuai dokumen.'];
             }
         }
@@ -39,7 +51,6 @@ class PajakSpp
             return [];
         }
 
-        $tagihan = self::uang($row['nilai_tagihan'] ?? null);
         if (!$tagihan?->isPositive()) {
             return ['nilai_tagihan' => 'Isi nilai tagihan untuk menghitung pajak otomatis atau pilih Manual.'];
         }
@@ -48,7 +59,6 @@ class PajakSpp
             // Data metode lama ditampilkan manual sampai petugas memilih tarif baru.
             return ['ppn' => 'Metode lama tidak diterapkan pada tagihan bruto.'];
         }
-        $ppn = self::uang($row['ppn'] ?? null);
         if (isset($pilihan['ppn'])) {
             $tarif = BigDecimal::of($pilihan['ppn']);
             $pembagi = $tarif->plus(100);
@@ -64,7 +74,7 @@ class PajakSpp
             }
             $dasar = $tagihan->minus($ppn);
             $hitung = $dasar->multipliedBy($pilihan['pph'])->dividedBy(100, 0, RoundingMode::HalfUp);
-            if (!self::uang($row['pph'] ?? null)?->isEqualTo($hitung)) {
+            if (!$pph?->isEqualTo($hitung)) {
                 return ['pph' => 'Nominal PPh tidak sesuai dengan dasar hitung dan tarif. Periksa kembali sebelum menyimpan.'];
             }
         }

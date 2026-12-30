@@ -150,6 +150,7 @@ class SPPController extends Controller
     {
         return response()->json([
             'success' => false,
+            'baris_berubah' => true,
             'message' => "Berkas '{$noSpp}' tidak ditemukan. Mungkin sudah dihapus atau NO SPP-nya diubah orang lain. Muat ulang halaman.",
         ], 404);
     }
@@ -217,53 +218,51 @@ class SPPController extends Controller
         return null;
     }
 
-    /**
-     * Berkas yang dituju sebuah perubahan.
-     * - Dengan nomor baris + sidik jari (berkas tanpa NO SPP/BA, atau nomornya dobel): baris itu, asal isinya
-     *   masih sama dengan saat halaman dimuat. Kalau sudah bergeser/berubah, ditolak.
-     * - Tanpa itu: lewat kuncinya, dan ditolak bila kuncinya dobel.
-     *
-     * @return array{row: array, key: string, label: string, baris: ?int, sidik: ?string, dobel: bool}|JsonResponse
-     */
-    protected function resolveBerkas(Request $request, array $allRows, string $key): array|JsonResponse
+    private function versiTerkini(string $year, string $key, string $sidik): string
     {
-        if ($target = $this->barisTarget($request)) {
-            [$baris, $sidik] = $target;
+        $catatan = $key === '' ? null : SppCatatan::findFor($year, $key)?->catatan;
+        $tarif = $key === '' ? null : SppRecord::where('tahun', $year)
+            ->where('no_spp_key', SppRecord::keyOf($key))->first(['pengaturan_pajak'])?->pengaturan_pajak;
+
+        return SppKey::versi($year, $this->sheetsService->loadedTabId($year), $sidik, $catatan, $tarif);
+    }
+
+    /** Pilih baris dahulu, lalu cocokkan versi saat petugas membuka berkas dengan keadaan terkini. */
+    protected function resolveBerkas(Request $request, string $year, array $allRows, string $key): array|JsonResponse
+    {
+        $target = $this->barisTarget($request);
+        if ($target) {
+            [$baris, $sidikAwal] = $target;
             $row = $this->rowAtIndex($allRows, $baris);
-            if ($row === null || SppKey::sidik($row) !== $sidik) {
-                return response()->json([
-                    'success' => false,
-                    'baris_berubah' => true,
-                    'message' => GoogleSheetsService::PESAN_BARIS_BERUBAH,
-                ], 409);
+            if ($row === null || SppKey::sidik($row) !== $sidikAwal) {
+                return $this->barisBerubahResponse();
             }
             $key = SppKey::of($row);
-
-            return [
-                'row' => $row,
-                'key' => $key,
-                'label' => $key !== '' ? $key : "baris {$baris}",
-                'baris' => $baris,
-                'sidik' => $sidik,
-                'dobel' => $key !== '' && count($this->barisDenganKunci($allRows, $key)) > 1,
-            ];
+        } else {
+            $row = $this->syncService->findRow($allRows, $key);
+            if ($row === null) {
+                return $this->berkasHilangResponse($key);
+            }
+            $baris = (int) ($row['_row_index'] ?? 0);
         }
 
-        $row = $this->syncService->findRow($allRows, $key);
-        if ($row === null) {
-            return $this->berkasHilangResponse($key);
+        $matches = $key === '' ? [] : $this->barisDenganKunci($allRows, $key);
+        if (!$target && count($matches) > 1) {
+            return $this->dobelResponse($key, $matches);
         }
-        if (count($baris = $this->barisDenganKunci($allRows, $key)) > 1) {
-            return $this->dobelResponse($key, $baris);
+        $sidik = SppKey::sidik($row);
+        if ($request->input('versi') !== $this->versiTerkini($year, $key, $sidik)) {
+            return $this->barisBerubahResponse();
         }
 
         return [
             'row' => $row,
             'key' => $key,
-            'label' => $key,
-            'baris' => isset($row['_row_index']) ? (int) $row['_row_index'] : null,
-            'sidik' => null,
-            'dobel' => false,
+            'label' => $key !== '' ? $key : "baris {$baris}",
+            'baris' => $baris,
+            'sidik' => $sidik,
+            'lewat_baris' => $target !== null,
+            'dobel' => count($matches) > 1,
         ];
     }
 
@@ -275,7 +274,7 @@ class SPPController extends Controller
      */
     protected function sesudahDitulis(string $year, array $berkas, string $newKey, bool $dihapus = false): array
     {
-        if ($berkas['sidik'] === null) {
+        if (!$berkas['lewat_baris']) {
             return [$dihapus ? null : $this->rereadRow($year, $newKey), null];
         }
 
@@ -467,6 +466,7 @@ class SPPController extends Controller
             $catatanMap = SppCatatan::where('tahun', $year)->get()->keyBy('no_spp_key');
             $tarifMap = SppRecord::where('tahun', $year)->whereNotNull('pengaturan_pajak')
                 ->get(['no_spp_key', 'pengaturan_pajak'])->keyBy('no_spp_key');
+            $tabId = $this->sheetsService->loadedTabId($year);
 
             foreach ($rows as $rowIdx => $row) {
                 $rows[$rowIdx]['_key'] = SppKey::of($row);
@@ -475,6 +475,7 @@ class SPPController extends Controller
                 $catatan = $catatanMap->get($kunci);
                 // Abaikan tarif yang tidak cocok lagi setelah nominal di sheet diubah.
                 $pilihan = $tarifMap->get($kunci)?->pengaturan_pajak;
+                $rows[$rowIdx]['_versi'] = SppKey::versi($year, $tabId, $rows[$rowIdx]['_sidik'], $catatan?->catatan, $pilihan);
                 if ($pilihan && !PajakSpp::errors($row, $pilihan)) {
                     $rows[$rowIdx]['_pajak'] = $pilihan;
                 }
@@ -667,7 +668,7 @@ class SPPController extends Controller
                 'success' => true,
                 'year'    => $year,
                 'has_jenis_kontrak' => $this->sheetsService->hasJenisKontrak($year),
-                'sheet_id' => $this->sheetsService->loadedTabId($year),
+                'sheet_id' => $tabId,
                 'years' => array_values(array_filter(array_column($this->sheetsService->loadedTabs(), 'title'),
                     static fn ($title) => preg_match('/^\d{4}$/D', $title))),
                 'total'   => $total,
@@ -720,10 +721,12 @@ class SPPController extends Controller
 
         try {
             $no_spp = SppKey::fromParam($no_spp);
-            $rows = $this->sheetsService->getAllRows($year);
+            $rows = $this->syncService->fetchAndSync($year);
 
             foreach ($rows as $row) {
                 if (SppKey::matches($row, $no_spp)) {
+                    $row['_sidik'] = SppKey::sidik($row);
+                    $row['_versi'] = $this->versiTerkini($year, $no_spp, $row['_sidik']);
                     return response()->json([
                         'success' => true,
                         'data'    => $row,
@@ -828,13 +831,13 @@ class SPPController extends Controller
         try {
             // Sinkron dulu agar edit langsung di spreadsheet sebelumnya tercatat terpisah
             $allRows = $this->syncService->fetchAndSync($year, $request->header('X-SPP-Tab'));
-            $berkas = $this->resolveBerkas($request, $allRows, $no_spp);
+            $berkas = $this->resolveBerkas($request, $year, $allRows, $no_spp);
             if ($berkas instanceof JsonResponse) {
                 return $berkas;
             }
             $oldRow = $berkas['row'];
             $no_spp = $berkas['key'];
-            $lewatBaris = $berkas['sidik'] !== null;
+            $lewatBaris = $berkas['lewat_baris'];
 
             // Kunci setelah disimpan (mis. berkas BAP yang kini diberi NO SPP): harus ada & tidak dobel
             $newNoSpp = SppKey::of(array_merge($oldRow, array_intersect_key($data, array_flip(GoogleSheetsService::FIELD_KEYS))));
@@ -864,7 +867,7 @@ class SPPController extends Controller
             // Aturan antar-kolom: data lama + yang dikirim, hanya aturan yang kolomnya ikut diubah
             $changed = array_values(array_intersect(array_keys($data), GoogleSheetsService::FIELD_KEYS));
             $effective = array_merge($oldRow ?? [], array_intersect_key($data, array_flip($changed)));
-            if ($errors = PajakSpp::errors($effective, $pajak, $request->boolean('sp2d_otomatis'))) {
+            if ($errors = PajakSpp::errors($effective, $pajak, $request->boolean('sp2d_otomatis'), $changed)) {
                 return SppRules::response($errors);
             }
             if ($errors = SppRules::crossFieldErrors($effective, $changed)) {
@@ -891,6 +894,7 @@ class SPPController extends Controller
 
             return response()->json([
                 'success' => true,
+                'sidik_tersimpan' => $newRow ? SppKey::sidik($newRow) : null,
                 'message' => "Berkas SPP '{$berkas['label']}' berhasil diperbarui.",
             ]);
         } catch (YearSheetNotFoundException $e) {
@@ -943,7 +947,7 @@ class SPPController extends Controller
 
         try {
             $allRows = $this->syncService->fetchAndSync($year, $request->header('X-SPP-Tab'));
-            $berkas = $this->resolveBerkas($request, $allRows, $noSpp);
+            $berkas = $this->resolveBerkas($request, $year, $allRows, $noSpp);
             if ($berkas instanceof JsonResponse) {
                 return $berkas;
             }
@@ -955,6 +959,9 @@ class SPPController extends Controller
                 return SppRules::response(['no_spp' => 'Lengkapi NO SPP atau nomor BA lewat Ubah sebelum menyimpan tahapan.']);
             }
             if ($isSP2D) {
+                if (strtoupper(trim((string) ($oldRow['ket'] ?? ''))) === 'SP2D') {
+                    return $this->barisBerubahResponse();
+                }
                 if (strtoupper(trim((string) ($oldRow['ket'] ?? ''))) === 'DITOLAK') {
                     return SppRules::response(['ket' => 'Perbaiki berkas yang ditolak lewat Ubah sebelum menerbitkan SP2D.']);
                 }
@@ -989,6 +996,7 @@ class SPPController extends Controller
 
             return response()->json([
                 'success' => true,
+                'sidik_tersimpan' => $newRow ? SppKey::sidik($newRow) : null,
                 'message' => $message,
             ]);
         } catch (YearSheetNotFoundException $e) {
@@ -1009,7 +1017,7 @@ class SPPController extends Controller
 
         try {
             $allRows = $this->syncService->fetchAndSync($year, $request->header('X-SPP-Tab'));
-            $berkas = $this->resolveBerkas($request, $allRows, $no_spp);
+            $berkas = $this->resolveBerkas($request, $year, $allRows, $no_spp);
             if ($berkas instanceof JsonResponse) {
                 return $berkas;
             }

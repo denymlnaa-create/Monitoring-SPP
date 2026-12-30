@@ -17,6 +17,9 @@ abstract class Controller
      */
     protected function sheetsErrorResponse(string $action, Throwable $e, array $extra = []): JsonResponse
     {
+        if ($e instanceof SheetsUserException && $e->getCode() === 409) {
+            return $this->barisBerubahResponse();
+        }
         if ($e instanceof SheetsUserException) {
             $message = "{$action}: {$e->getMessage()}";
         } else {
@@ -27,5 +30,14 @@ abstract class Controller
         }
 
         return response()->json(['success' => false, ...$extra, 'message' => $message], 500);
+    }
+
+    protected function barisBerubahResponse(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'baris_berubah' => true,
+            'message' => 'Berkas sudah berubah atau versinya belum tersedia. Muat ulang dan periksa data terbaru.',
+        ], 409);
     }
 }

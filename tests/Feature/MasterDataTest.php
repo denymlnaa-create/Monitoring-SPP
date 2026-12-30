@@ -35,6 +35,8 @@ class MasterDataTest extends TestCase
             ->assertOk()
             ->assertExactJson(['success' => true, 'suppliers' => ['PT MAJU'], 'alat' => ['POMPA AIR'],
                 'kontrak' => ['Reguler', 'RPATA', 'Kontrak Lainnya'],
+                'jenis_spp' => ['SPP-LS', 'KONTRAKTUAL'],
+                'sumber' => ['RM', 'RK', 'PNBP', 'PHLN'],
                 'tarif' => ['ppn' => ['0', '11', '12'], 'pph' => ['0', '1.5', '2']]]);
     }
 
@@ -45,6 +47,10 @@ class MasterDataTest extends TestCase
             ->assertSee('id="input_jenis_kontrak"', false)
             ->assertSee('id="master-search-input-kontrak"', false)
             ->assertSee('id="master-add-btn-kontrak"', false)
+            ->assertSee('id="master-search-input-jenis_spp"', false)
+            ->assertSee('id="master-add-btn-jenis_spp"', false)
+            ->assertSee('id="master-search-input-sumber"', false)
+            ->assertSee('id="master-add-btn-sumber"', false)
             ->assertSee('id="input_tarif_ppn"', false)
             ->assertSee('id="input_tarif_pph"', false)
             ->assertDontSee('id="input_metode_ppn"', false)
@@ -76,6 +82,40 @@ class MasterDataTest extends TestCase
             ->assertOk()->assertJsonPath('kontrak', ['Reguler', 'RPATA', 'Kontrak Lainnya', 'Kontrak Payung']);
         $this->actingAs(User::factory()->create(['role' => 'read_only']))
             ->postJson('/api/master-data/kontrak', ['nama' => 'X'])->assertForbidden();
+    }
+
+    public function test_pilihan_jenis_spp_dan_sumber_dibagikan_tanpa_duplikat(): void
+    {
+        $this->mockSheets()->shouldReceive('addJenisSppToSheetValidation')->once()->with('SPP-UJI');
+        $this->actingAs(User::factory()->create(['role' => 'editor']));
+        foreach (['spp ls', 'SPP- LS', ' SPP-LS ', 'sppls'] as $nama) {
+            $this->postJson('/api/master-data/jenis_spp', compact('nama'))
+                ->assertOk()->assertJson(['nama' => 'SPP-LS', 'created' => false]);
+        }
+        $this->postJson('/api/master-data/jenis_spp', ['nama' => 'spp-uji'])->assertCreated();
+        $this->postJson('/api/master-data/jenis_spp', ['nama' => 'SPP-UJI'])->assertOk();
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $this->postJson('/api/master-data/sumber', ['nama' => ' uji   baru '])->assertCreated()->assertJsonPath('nama', 'UJI BARU');
+        $this->postJson('/api/master-data/sumber', ['nama' => 'UJI BARU'])->assertOk();
+        $this->postJson('/api/master-data/jenis_spp', ['nama' => '=1'])->assertUnprocessable();
+        $this->assertSame(2, ActivityLog::where('action', 'master_create')->count());
+
+        $this->actingAs(User::factory()->create(['role' => 'read_only']));
+        $this->getJson('/api/master-data')->assertOk()
+            ->assertJsonPath('jenis_spp', ['SPP-LS', 'KONTRAKTUAL', 'SPP-UJI'])
+            ->assertJsonPath('sumber', ['RM', 'RK', 'PNBP', 'PHLN', 'UJI BARU']);
+        $this->postJson('/api/master-data/sumber', ['nama' => 'UJI'])->assertForbidden();
+        $this->postJson('/api/master-data/jenis_spp', ['nama' => 'UJI'])->assertForbidden();
+    }
+
+    public function test_gagal_sinkron_jenis_spp_bisa_dicoba_lagi_tanpa_pilihan_yang_tidak_valid(): void
+    {
+        $this->mockSheets()->shouldReceive('addJenisSppToSheetValidation')->once()->andThrow(new \Exception('offline'));
+        $this->actingAs(User::factory()->create(['role' => 'editor']));
+        $this->postJson('/api/master-data/jenis_spp', ['nama' => 'UJI'])
+            ->assertStatus(503)->assertJsonPath('success', false)->assertDontSee('offline');
+        $this->assertDatabaseMissing('pilihan_spp', ['kategori' => 'jenis_spp', 'nama' => 'UJI']);
+        $this->postJson('/api/master-data/sumber', ['nama' => 'UJI'])->assertCreated();
     }
 
     public function test_tarif_berlaku_per_jenis_dan_bisa_ditambah_editor_tanpa_akses_sheet(): void

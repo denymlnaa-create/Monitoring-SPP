@@ -18,7 +18,9 @@ use Google\Service\Sheets\AddSheetRequest;
 use Google\Service\Sheets\DeleteDimensionRequest;
 use Google\Service\Sheets\DimensionRange;
 use Google\Service\Sheets\CopyPasteRequest;
+use Google\Service\Sheets\ConditionValue;
 use Exception;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class GoogleSheetsService
@@ -127,6 +129,7 @@ class GoogleSheetsService
     /** Kolom teks selalu diperlakukan sebagai teks literal, termasuk nomor dengan nol di depan. */
     public const TEXT_COLUMNS = [1, 2, 5, 10, 12, 15, 21, 22, 23, 24, 25, 26, 27, 35, 36];
     private const AK = 36; // Kolom tambahan, sesudah 36 kolom wajib A–AJ
+    private const JENIS_SPP = 25; // Z
     private const MONEY_COLUMNS = [7, 8, 9, 17, 18, 19, 20];
 
     /** Baris yang dituju lewat nomor baris sudah bergeser atau diubah sejak halaman dimuat. */
@@ -333,6 +336,7 @@ class GoogleSheetsService
         $service = $this->getSheetsService();
         $rowValues = $this->mapDataToColumns($data, $year);
         $this->checkJenisKontrak($year, $data);
+        $this->ensureSppLsAllowed($year, $rowValues[self::JENIS_SPP] ?? null);
         $range = "{$year}!A:".$this->lastColumn($year);
         $rowValues = array_slice($rowValues, 0, $this->standardSheets[$year]);
 
@@ -391,6 +395,7 @@ class GoogleSheetsService
      */
     protected function writeCells(string $year, int $rowIndex, array $cells): void
     {
+        $this->ensureSppLsAllowed($year, $cells[self::JENIS_SPP] ?? null);
         $data = [];
         foreach ($cells as $idx => $value) {
             $idx = (int) $idx;
@@ -554,14 +559,110 @@ class GoogleSheetsService
         return $updated;
     }
 
-    /**
-     * Update 1 baris berdasarkan NO SPP/SPM
-     */
+    /** Tab lama hanya menerima "SPP- LS" dan "SPP LS". Pertahankan keduanya untuk data lama. */
+    private function ensureSppLsAllowed(string $year, mixed $jenis): void
+    {
+        if ($jenis !== 'SPP-LS') {
+            return;
+        }
+
+        $sheetId = $this->getSheetIdByTitle($year);
+        if ($sheetId === null) {
+            throw new YearSheetNotFoundException($year);
+        }
+
+        Cache::remember("spp-ls:{$this->spreadsheetId}:{$sheetId}", now()->addDay(), function () use ($year) {
+            $this->addJenisSppToSheetValidation('SPP-LS', $year);
+
+            return true;
+        });
+    }
+
+    /** Hanya perluas daftar yang sudah ada. Dua petugas bisa menambah pilihan bersamaan. */
+    public function addJenisSppToSheetValidation(string $nama, ?string $year = null): void
+    {
+        Cache::lock("jenis-spp:{$this->spreadsheetId}", 120)->block(10, function () use ($nama, $year) {
+            $api = $this->getSheetsService()->spreadsheets;
+            $ranges = [];
+            if ($year !== null) {
+                $ranges[] = "'{$year}'!Z1:Z";
+            } else {
+                $meta = $api->get($this->spreadsheetId, [
+                    'fields' => 'sheets(properties(title,gridProperties(columnCount)))',
+                ]);
+                foreach ($meta->getSheets() as $sheet) {
+                    $props = $sheet->getProperties();
+                    $title = $props->getTitle();
+                    if (preg_match('/^\d{4}$/D', $title) && $props->getGridProperties()?->getColumnCount() > self::JENIS_SPP) {
+                        $ranges[] = "'{$title}'!Z1:Z";
+                    }
+                }
+            }
+            if (! $ranges) {
+                return;
+            }
+
+            $grid = $api->get($this->spreadsheetId, [
+                'ranges' => $ranges,
+                'fields' => 'sheets(properties(sheetId),data(rowData(values(formattedValue,dataValidation))))',
+            ]);
+            $requests = [];
+            foreach ($grid->getSheets() as $sheet) {
+                $data = $sheet->getData()[0] ?? null;
+                $rows = $data?->getRowData() ?? [];
+                $header = ($rows[0] ?? null)?->getValues()[0] ?? null;
+                if (strtoupper(trim((string) $header?->getFormattedValue())) !== self::HEADERS[self::JENIS_SPP]) {
+                    continue;
+                }
+                $sheetId = $sheet->getProperties()->getSheetId();
+                array_push($requests, ...$this->jenisSppValidationRequests($sheetId, $rows, $nama));
+            }
+            if ($requests) {
+                $api->batchUpdate($this->spreadsheetId, new BatchUpdateSpreadsheetRequest(['requests' => $requests]));
+            }
+        });
+    }
+
+    /** Kelompokkan baris berurutan dengan aturan identik, tanpa menyentuh sel kosong atau aturan lain. */
+    private function jenisSppValidationRequests(int $sheetId, array $rows, string $nama): array
+    {
+        $requests = [];
+        $ruleAt = static fn ($row) => ($row->getValues()[0] ?? null)?->getDataValidation();
+        for ($i = 1, $count = count($rows); $i < $count; $i = $end) {
+            $rule = $ruleAt($rows[$i]);
+            $end = $i + 1;
+            while ($end < $count && $ruleAt($rows[$end]) == $rule) {
+                $end++;
+            }
+            if ($rule?->getCondition()?->getType() !== 'ONE_OF_LIST') {
+                continue;
+            }
+            $condition = clone $rule->getCondition();
+            $values = $condition->getValues() ?? [];
+            if (in_array($nama, array_map(fn ($v) => $v->getUserEnteredValue(), $values), true)) {
+                continue;
+            }
+            $values[] = new ConditionValue(['userEnteredValue' => $nama]);
+            $condition->setValues($values);
+            $updated = clone $rule;
+            $updated->setCondition($condition);
+            $requests[] = new Google_Service_Sheets_Request(['setDataValidation' => [
+                'range' => [
+                    'sheetId' => $sheetId, 'startRowIndex' => $i, 'endRowIndex' => $end,
+                    'startColumnIndex' => self::JENIS_SPP, 'endColumnIndex' => self::JENIS_SPP + 1,
+                ],
+                'rule' => $updated,
+            ]]);
+        }
+
+        return $requests;
+    }
+
     /**
      * Ambil nomor baris + isi baris untuk NO SPP. Bila $rowHint (nomor baris dari pembacaan
      * sebelumnya) masih berisi NO SPP yang sama, langsung dipakai tanpa mencari ulang.
      *
-     * Dengan $sidik (berkas tanpa kunci unik): baris $rowHint dipakai hanya bila isinya masih persis sama
+     * Dengan $sidik, baris $rowHint dipakai hanya bila isinya masih persis sama
      * dengan saat halaman dimuat (SppKey::sidik); kalau tidak, ditolak supaya tidak salah menimpa baris.
      *
      * @return array{0: int, 1: array}
@@ -578,7 +679,7 @@ class GoogleSheetsService
         if ($sidik !== null) {
             $row = $rowHint !== null && $rowHint >= 2 ? $readRow($rowHint) : [];
             if ($row === [] || SppKey::sidik($this->readFields($year, $rowHint, $row)) !== $sidik) {
-                throw new SheetsUserException(self::PESAN_BARIS_BERUBAH);
+                throw new SheetsUserException(self::PESAN_BARIS_BERUBAH, 409);
             }
 
             return [$rowHint, $row];
@@ -653,7 +754,7 @@ class GoogleSheetsService
     {
         $this->ensureStandardSheet($year);
         $service = $this->getSheetsService();
-        // Berkas tanpa kunci unik: baris yang dituju dicek sidik jarinya dulu (lihat locateRow)
+        // Periksa kembali isi baris sesaat sebelum menghapus, termasuk untuk NO SPP unik.
         $rowIndex = $sidik !== null
             ? $this->locateRow($year, $noSpp, $rowHint, $sidik)[0]
             : $this->findRowIndexByNoSpp($year, $noSpp);

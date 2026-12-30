@@ -47,6 +47,11 @@ function closeSmoothModal(modal, onAfterClose = null) {
         modal.classList.add('hidden');
         modal._closeTimer = null;
         if (onAfterClose) onAfterClose();
+        const konflik = modal.querySelector('[data-konflik-spp]');
+        if (konflik) {
+            konflik.remove();
+            loadDashboardData(currentYear);
+        }
     }, 240);
 }
 
@@ -469,11 +474,43 @@ function findRowByKey(key) {
     return k ? allSPPRows.find(r => rowKey(r).toLowerCase() === k) : undefined;
 }
 
-// Alamat API + data tambahan untuk satu referensi berkas
-function refTarget(ref) {
+// Bekukan versi saat jendela dibuka. Jangan mengambil versi terbaru saat menekan Simpan.
+function catatVersiSpp(modal, row) {
+    modal.dataset.versi = row?._versi || '';
+    modal.querySelector('[data-konflik-spp]')?.remove();
+}
+
+function refTarget(ref, modalId) {
+    const modal = document.getElementById(modalId);
+    const versi = modal?.dataset.versi;
+    if (!versi || modal.querySelector('[data-konflik-spp]')) {
+        throw new Error('Tutup jendela ini dan buka kembali berkas terbaru.');
+    }
     const b = parseBarisRef(ref);
-    if (!b) return { path: keyPath(ref), noSpp: ref, extra: {} };
-    return { path: `baris-${b.baris}`, noSpp: '', extra: { baris: b.baris, sidik: b.sidik } };
+    if (!b) return { path: keyPath(ref), noSpp: ref, extra: { versi } };
+    return { path: `baris-${b.baris}`, noSpp: '', extra: { baris: b.baris, sidik: b.sidik, versi } };
+}
+
+// Pertahankan isian petugas sampai ia sendiri menutup jendela.
+function konflikSpp(result, modalId, target) {
+    if (!target || !(result.baris_berubah || result.tab_changed || result.dobel)) return false;
+    const modal = document.getElementById(modalId);
+    if (!modal || modal.dataset.versi !== target.extra.versi || modal.classList.contains('hidden')) return false;
+    const pesan = result.tab_changed ? 'Tab tahun sudah berganti.' : result.dobel ? 'Nomor berkas sudah ganda.' : 'Data berkas sudah berubah.';
+    const aksi = modalId === 'modal-hapus-spp' ? 'Penghapusan dibatalkan.' : 'Perubahan Anda belum disimpan. Salin isian yang diperlukan.';
+    tampilkanKonflikSpp(modal, `${pesan} ${aksi}`);
+    return true;
+}
+
+function tampilkanKonflikSpp(modal, pesan) {
+    if (modal.querySelector('[data-konflik-spp]')) return;
+    showToast('Periksa data berkas terbaru.', 'error');
+    const info = document.createElement('p');
+    info.dataset.konflikSpp = '1';
+    info.setAttribute('role', 'alert');
+    info.className = 'shrink-0 bg-amber-50 text-amber-800 text-xs font-semibold px-5 py-3';
+    info.textContent = `${pesan} Tutup jendela ini untuk memuat data terbaru.`;
+    modal.querySelector('.modal-card').prepend(info);
 }
 
 // Setelah berkas lewat nomor baris disimpan, isinya (dan sidik jarinya) berubah: ambil referensi barunya
@@ -1010,6 +1047,7 @@ function openModalTambahSPP() {
     if (!isEditorUser()) return;
     const modal = document.getElementById('modal-tambah-spp');
     if (!modal) return;
+    catatVersiSpp(modal, null);
 
     const form = document.getElementById('form-figma-spp');
     if (form) form.reset();
@@ -1027,7 +1065,7 @@ function openModalTambahSPP() {
 
     removeExtraSelectOptions();
     editInitialValues = null;
-    prepareMasterSelects('', '');
+    prepareMasterSelects();
     perbaruiPajak(false);
     siapkanNominalSp2d();
     clearSppFieldErrors();
@@ -1055,6 +1093,7 @@ function openModalEditSPP(noSpp) {
     removeExtraSelectOptions();
     const hiddenOriginal = document.getElementById('edit_original_no_spp');
     if (hiddenOriginal) hiddenOriginal.value = rowRef(row);
+    catatVersiSpp(modal, row);
 
     const titleEl = document.getElementById('modal-spp-title');
     const subtitleEl = document.getElementById('modal-spp-subtitle');
@@ -1071,7 +1110,7 @@ function openModalEditSPP(noSpp) {
     setInputValue('input_tgl_selesai', formatDateForInput(row.tgl_selesai));
     setInputValue('input_nomor_adendum', row.nomor_adendum);
     setInputValue('input_tgl_adendum', formatDateForInput(row.tgl_adendum));
-    prepareMasterSelects(row.nama_supplier, row.jenis_alat, row.jenis_kontrak, row._pajak);
+    prepareMasterSelects(row);
     setInputValue('input_unit', row.unit);
     setInputValue('input_uraian', row.uraian);
 
@@ -1088,8 +1127,6 @@ function openModalEditSPP(noSpp) {
     setInputValue('input_no_bap', row.no_bap);
     setInputValue('input_no_bast', row.no_bast);
     setInputValue('input_no_bapp', row.no_bapp);
-    setSelectKeepValue('input_jenis_spp', row.jenis_spp);
-    setSelectKeepValue('input_sumber', row.sumber);
     setInputValue('input_kode_mak', row.kode_mak);
 
     // Tab 3: Alur berkas
@@ -1171,9 +1208,7 @@ function setSelectKeepValue(id, val) {
 }
 
 function removeExtraSelectOptions() {
-    ['input_jenis_spp', 'input_sumber', 'input_ket'].forEach((id) => {
-        document.querySelectorAll(`#${id} option[data-extra]`).forEach((opt) => opt.remove());
-    });
+    document.querySelectorAll('#input_ket option[data-extra]').forEach((opt) => opt.remove());
 }
 
 const BULAN_INPUT = {
@@ -1290,7 +1325,7 @@ function restoreSppDraft(form) {
     if (!values || !Object.values(values).some((v) => String(v).trim() !== '')) return;
 
     // Draf metode lama tetap menampilkan nominal asli sebagai isian manual.
-    prepareMasterSelects(values.nama_supplier, values.jenis_alat, values.jenis_kontrak,
+    prepareMasterSelects(values,
         values.metode_ppn === 'belum' ? {} : { ppn: values.tarif_ppn, pph: values.tarif_pph });
     Object.entries(values).forEach(([name, val]) => {
         if (Object.values(MASTER_SELECTS).includes(`input_${name}`)) return;
@@ -1318,7 +1353,7 @@ function discardSppDraft() {
     const form = document.getElementById('form-figma-spp');
     if (form) form.reset();
     removeExtraSelectOptions();
-    prepareMasterSelects('', '');
+    prepareMasterSelects();
     perbaruiPajak(false);
     siapkanNominalSp2d();
     if (form) {
@@ -1666,6 +1701,9 @@ function collectSppRuleErrors(values, changedKeys) {
         add('nilai_tagihan', 'Nilai tagihan tidak boleh melebihi nilai kontrak.');
     }
 
+    const batasPajak = cekBatasPajak(values, changedKeys);
+    if (batasPajak) add(batasPajak.field, batasPajak.message);
+
     if (get('ket').toUpperCase() === 'SP2D' && touches(['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
         if (!get('no_sp2d')) add('no_sp2d', 'Status SP2D wajib disertai Nomor SP2D.');
         if (!get('tgl_sp2d')) add('tgl_sp2d', 'Status SP2D wajib disertai Tanggal SP2D.');
@@ -1909,7 +1947,7 @@ async function handleFigmaSubmit(e) {
     }
 
     try {
-        const target = isEditMode ? refTarget(editOriginalNoSpp) : null;
+        const target = isEditMode ? refTarget(editOriginalNoSpp, 'modal-tambah-spp') : null;
         if (target) Object.assign(data, target.extra);
         const url = isEditMode
             ? `/api/spp/${target.path}`
@@ -1947,7 +1985,7 @@ async function handleFigmaSubmit(e) {
             closeModalTambahSPP();
             loadDashboardData(currentYear, { quiet: true });
         } else {
-            showToast(result.message || "Gagal menyimpan berkas.", "error");
+            if (!konflikSpp(result, 'modal-tambah-spp', target)) showToast(result.message || "Gagal menyimpan berkas.", "error");
         }
     } catch (err) {
         showToast("Terjadi kesalahan: " + err.message, "error");
@@ -1974,6 +2012,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
 
     currentDetailKontrak = row.nomor_kontrak || '';
     currentDetailNoSpp = rowRef(row);
+    catatVersiSpp(document.getElementById('modal-detail-spp'), row);
 
     // Title & Subtitle
     document.getElementById('detail-title-spp').innerText = `SPP #${rowKeyLabel(row)}`;
@@ -2037,7 +2076,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     setDetailText('detail-pph', teksNilai(row.pph), 'Belum diisi');
     setDetailText('detail-nilai-tagihan', teksNilaiPositif(row.nilai_tagihan), 'Belum diisi');
     setDetailText('detail-denda', teksNilai(row.denda));
-    setDetailText('detail-jenis-spp', row.jenis_spp);
+    setDetailText('detail-jenis-spp', jenisSppBaku(row.jenis_spp));
     setDetailText('detail-jenis-kontrak', row.jenis_kontrak, 'Belum diisi');
     setDetailText('detail-no-bap', row.no_bap);
     setDetailText('detail-no-bast', row.no_bast);
@@ -2181,7 +2220,20 @@ function updateDetailMilestoneState() {
     }
 }
 
-// Simpan semua tahap yang diubah sekaligus (lewat jalur simpan yang sama dengan form Edit)
+// Buka kembali hanya baris yang dikonfirmasi server sesudah penyimpanan.
+async function muatDetailSetelahSimpan(ref, sidikTersimpan) {
+    await loadDashboardData(currentYear, { quiet: true });
+    const modal = document.getElementById('modal-detail-spp');
+    if (!modal || modal.classList.contains('hidden') || currentDetailNoSpp !== ref) return;
+    const refBaru = refreshRef(ref);
+    // Jangan pasangkan isian SP2D Cepat dengan baris lain atau perubahan berikutnya.
+    if (!sidikTersimpan || findRowByKey(refBaru)?._sidik !== sidikTersimpan) {
+        tampilkanKonflikSpp(modal, 'Perubahan tersimpan, tetapi data terbaru perlu diperiksa. Salin isian yang diperlukan.');
+        return;
+    }
+    openModalDetailSPP(refBaru, true);
+}
+
 async function saveDetailMilestones() {
     if (!isEditorUser() || !currentDetailNoSpp || isMilestoneUpdating) return;
     const changes = getChangedDetailMilestones();
@@ -2198,7 +2250,7 @@ async function saveDetailMilestones() {
 
     try {
         showToast("Menyimpan tahapan berkas ke Google Sheets...", "info");
-        const target = refTarget(activeNoSpp);
+        const target = refTarget(activeNoSpp, 'modal-detail-spp');
         const result = await apiFetchJson(`/api/spp/${target.path}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -2207,13 +2259,9 @@ async function saveDetailMilestones() {
         if (!result) return;
         if (result.success) {
             showToast("Tahapan berkas berhasil disimpan.", "success");
-            await loadDashboardData(currentYear, { quiet: true });
-            const modal = document.getElementById('modal-detail-spp');
-            if (modal && !modal.classList.contains('hidden') && currentDetailNoSpp === activeNoSpp) {
-                openModalDetailSPP(refreshRef(activeNoSpp), true);
-            }
+            await muatDetailSetelahSimpan(activeNoSpp, result.sidik_tersimpan);
         } else {
-            showToast(result.message || "Gagal menyimpan tahapan.", "error");
+            if (!konflikSpp(result, 'modal-detail-spp', target)) showToast(result.message || "Gagal menyimpan tahapan.", "error");
         }
     } catch (err) {
         showToast("Terjadi kesalahan: " + err.message, "error");
@@ -2246,6 +2294,11 @@ async function quickMarkSP2D() {
 
     // Nomor, tanggal, dan nilai SP2D wajib diisi; nilai tidak boleh melebihi tagihan
     const detailRow = findRowByKey(currentDetailNoSpp) || {};
+    const batasPajak = cekBatasPajak(detailRow);
+    if (batasPajak) {
+        showToast(batasPajak.message + ' Perbaiki lewat tombol Ubah sebelum menandai SP2D.', 'error');
+        return;
+    }
     const kolomKosong = detailRow._belum_lengkap || [];
     if (kolomKosong.length) {
         showToast(`Lengkapi dulu lewat tombol Ubah sebelum ditandai SP2D: ${kolomKosong.join(', ')}.`, 'error');
@@ -2283,7 +2336,7 @@ async function quickMarkSP2D() {
 
     try {
         showToast("Menandai berkas SP2D Terbit di Google Sheets...", "info");
-        const target = refTarget(activeNoSpp);
+        const target = refTarget(activeNoSpp, 'modal-detail-spp');
         const result = await apiFetchJson('/api/spp/milestone', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2303,13 +2356,9 @@ async function quickMarkSP2D() {
         if (!result) return;
         if (result.success) {
             showToast(result.message || "Berkas berhasil ditandai SP2D Terbit.", "success");
-            await loadDashboardData(currentYear, { quiet: true });
-            const modal = document.getElementById('modal-detail-spp');
-            if (modal && !modal.classList.contains('hidden') && currentDetailNoSpp === activeNoSpp) {
-                openModalDetailSPP(refreshRef(activeNoSpp), true);
-            }
+            await muatDetailSetelahSimpan(activeNoSpp, result.sidik_tersimpan);
         } else {
-            showToast(result.message || "Gagal menandai SP2D.", "error");
+            if (!konflikSpp(result, 'modal-detail-spp', target)) showToast(result.message || "Gagal menandai SP2D.", "error");
         }
     } catch (err) {
         showToast("Terjadi kesalahan: " + err.message, "error");
@@ -2339,11 +2388,16 @@ function copyDetailKontrak() {
     copyToClipboard(currentDetailKontrak);
 }
 
-function editFromDetailModal() {
-    if (!closeModalDetailSPP()) return;
-    if (currentDetailNoSpp) {
-        openModalEditSPP(currentDetailNoSpp);
+function lanjutDariDetail(bukaModal) {
+    if (document.getElementById('modal-detail-spp')?.querySelector('[data-konflik-spp]')) {
+        showToast('Tutup detail dulu untuk memuat berkas terbaru.', 'info');
+        return;
     }
+    if (closeModalDetailSPP() && currentDetailNoSpp) bukaModal(currentDetailNoSpp);
+}
+
+function editFromDetailModal() {
+    lanjutDariDetail(openModalEditSPP);
 }
 
 // ==========================================
@@ -2360,6 +2414,7 @@ function openModalHapusSPP(noSpp) {
     }
 
     targetHapusNoSpp = rowRef(row);
+    catatVersiSpp(document.getElementById('modal-hapus-spp'), row);
     const elNomor = document.getElementById('hapus-spp-nomor');
     const elSupplier = document.getElementById('hapus-spp-supplier');
 
@@ -2378,10 +2433,7 @@ function closeModalHapusSPP() {
 }
 
 function hapusFromDetailModal() {
-    if (!closeModalDetailSPP()) return;
-    if (currentDetailNoSpp) {
-        openModalHapusSPP(currentDetailNoSpp);
-    }
+    lanjutDariDetail(openModalHapusSPP);
 }
 
 let isHapusRunning = false;
@@ -2401,7 +2453,7 @@ async function confirmHapusSPP() {
 
     try {
         showToast("Menghapus berkas dari Google Sheets...", "info");
-        const target = refTarget(targetHapusNoSpp);
+        const target = refTarget(targetHapusNoSpp, 'modal-hapus-spp');
         const query = new URLSearchParams({ year: currentYear, ...target.extra });
         const result = await apiFetchJson(`/api/spp/${target.path}?${query}`, {
             method: 'DELETE',
@@ -2413,7 +2465,7 @@ async function confirmHapusSPP() {
             closeModalHapusSPP();
             loadDashboardData(currentYear, { quiet: true });
         } else {
-            showToast(result.message || "Gagal menghapus berkas.", "error");
+            if (!konflikSpp(result, 'modal-hapus-spp', target)) showToast(result.message || "Gagal menghapus berkas.", "error");
         }
     } catch (err) {
         showToast("Terjadi kesalahan: " + err.message, "error");
@@ -2709,16 +2761,18 @@ async function handleUserSubmit(e) {
 }
 
 // ==========================================
-// DROPDOWN PT / SUPPLIER, JENIS ALAT DAN JENIS KONTRAK
+// PILIHAN BERSAMA DI FORM SPP
 // ==========================================
-let masterData = { supplier: [], alat: [], kontrak: [], ppn: [], pph: [] };
+let masterData = { supplier: [], alat: [], kontrak: [], jenis_spp: [], sumber: [], ppn: [], pph: [] };
 let masterFormSeq = 0;
 const MASTER_SELECTS = {
     supplier: 'input_nama_supplier', alat: 'input_jenis_alat', kontrak: 'input_jenis_kontrak',
+    jenis_spp: 'input_jenis_spp', sumber: 'input_sumber',
     ppn: 'input_tarif_ppn', pph: 'input_tarif_pph',
 };
 const MASTER_PLACEHOLDERS = {
     supplier: '— Pilih PT / supplier —', alat: '— Pilih jenis alat / barang —', kontrak: '— Pilih jenis kontrak —',
+    jenis_spp: '— Pilih jenis SPP —', sumber: '— Pilih sumber dana —',
     ppn: 'Manual', pph: 'Manual',
 };
 
@@ -2733,12 +2787,22 @@ function normalizeMasterName(val) {
     return String(val || '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+function jenisSppBaku(nama) {
+    return /^SPP\s*-?\s*LS$/i.test(String(nama ?? '').trim()) ? 'SPP-LS' : nama;
+}
+
+function masterLabel(type, nama) {
+    if (type === 'sumber' && nama === 'RM') return 'RM (Rupiah Murni)';
+    return JENIS_PAJAK.includes(type) ? nama.replace('.', ',') + '%' : nama;
+}
+
 async function loadMasterData(seq) {
     try {
         const result = await apiFetchJson('/api/master-data');
         if (seq === masterFormSeq && result?.success) {
             masterData = {
                 supplier: result.suppliers || [], alat: result.alat || [], kontrak: result.kontrak || [],
+                jenis_spp: result.jenis_spp || [], sumber: result.sumber || [],
                 ppn: result.tarif?.ppn || [], pph: result.tarif?.pph || [],
             };
         }
@@ -2754,7 +2818,6 @@ function fillMasterSelect(type, selected) {
     const items = masterData[type];
     // Dicocokkan persis: nama di spreadsheet yang beda huruf besar-kecil tidak boleh berganti sendiri saat Ubah
     const wanted = String(selected ?? '').trim();
-    const label = (nama) => JENIS_PAJAK.includes(type) ? nama.replace('.', ',') + '%' : nama;
 
     el.innerHTML = '';
     const placeholder = items.length === 0 && type === 'supplier'
@@ -2763,12 +2826,12 @@ function fillMasterSelect(type, selected) {
     el.appendChild(new Option(placeholder, ''));
     let matched = '';
     items.forEach((nama) => {
-        el.appendChild(new Option(label(nama), nama));
+        el.appendChild(new Option(masterLabel(type, nama), nama));
         if (wanted && nama === wanted) matched = nama;
     });
     if (wanted && !matched) {
         matched = wanted;
-        el.appendChild(new Option(label(matched), matched));
+        el.appendChild(new Option(masterLabel(type, matched), matched));
     }
     el.value = matched;
     if (masterSearchOpen === type) renderMasterSearch(type);
@@ -2815,9 +2878,11 @@ function renderMasterSearch(type) {
     const list = document.getElementById(`master-search-list-${type}`);
     if (!select || !input || !list) return;
 
-    const kata = masterSearchText(input.value).split(' ').filter(Boolean);
+    const ketikan = type === 'jenis_spp' ? jenisSppBaku(input.value.trim()) : input.value.trim();
+    const kata = masterSearchText(ketikan).split(' ').filter(Boolean);
+    const label = (nama) => masterLabel(type, nama);
     const cocok = Array.from(select.options).map((o) => o.value)
-        .filter((nama) => nama && kata.every((k) => masterSearchText(nama).includes(k)));
+        .filter((nama) => nama && kata.every((k) => masterSearchText(label(nama)).includes(k)));
     // Nama yang kata-katanya berawalan ketikan didahulukan: "ru" → PT RUTAN sebelum PT PURA BARUTAMA
     const awalKata = (nama) => kata.every((k) => ` ${masterSearchText(nama)}`.includes(` ${k}`));
     if (kata.length) cocok.sort((a, b) => awalKata(b) - awalKata(a));
@@ -2839,7 +2904,7 @@ function renderMasterSearch(type) {
     let terpilih = -1;
     cocok.forEach((nama) => {
         const aktif = nama === select.value;
-        const btn = tambahBaris(nama, aktif ? 'font-bold text-[#0e5935]' : 'text-slate-700', () => pilihMaster(type, nama));
+        const btn = tambahBaris(label(nama), aktif ? 'font-bold text-[#0e5935]' : 'text-slate-700', () => pilihMaster(type, nama));
         btn.setAttribute('aria-selected', aktif ? 'true' : 'false');
         if (aktif) terpilih = list.children.length - 1;
     });
@@ -2849,10 +2914,9 @@ function renderMasterSearch(type) {
         info.textContent = kata.length ? 'Tidak ditemukan.' : 'Daftar masih kosong.';
         list.appendChild(info);
     }
-    const ketikan = input.value.trim();
-    const sama = cocok.some(nama => normalizeMasterName(nama) === normalizeMasterName(ketikan));
+    const sama = cocok.some(nama => [nama, label(nama)].some(teks => normalizeMasterName(teks) === normalizeMasterName(ketikan)));
     // "Kontrak lain" boleh ditambah meski pencarian juga menemukan "Kontrak Lainnya".
-    if (ketikan && !sama && (type === 'kontrak' || !cocok.length)) {
+    if (ketikan && !sama && (['kontrak', 'jenis_spp', 'sumber'].includes(type) || !cocok.length)) {
         const namaBaru = type === 'kontrak' ? ketikan : ketikan.toUpperCase();
         tambahBaris(`+ Tambah "${namaBaru}"`, 'font-semibold text-[#0e5935]', () => {
             closeMasterSearch();
@@ -2925,10 +2989,15 @@ function initMasterSearch() {
 
 document.addEventListener('DOMContentLoaded', initMasterSearch);
 
-function prepareMasterSelects(supplier = '', alat = '', kontrak = '', pajak = {}) {
+function prepareMasterSelects(row = { jenis_spp: 'SPP-LS', sumber: 'RM' }, pajak = row._pajak) {
     const seq = ++masterFormSeq;
     closeMasterSearch();
-    for (const [type, value] of Object.entries({ supplier, alat, kontrak, ppn: pajak?.ppn, pph: pajak?.pph })) {
+    const values = {
+        supplier: row.nama_supplier, alat: row.jenis_alat, kontrak: row.jenis_kontrak,
+        jenis_spp: jenisSppBaku(row.jenis_spp), sumber: row.sumber,
+        ppn: pajak?.ppn, pph: pajak?.pph,
+    };
+    for (const [type, value] of Object.entries(values)) {
         toggleMasterAdd(type, false);
         fillMasterSelect(type, value);
     }
@@ -2986,7 +3055,7 @@ async function saveMasterItem(type) {
         if (!list.some((n) => normalizeMasterName(n) === normalizeMasterName(result.nama))) {
             list.push(result.nama);
             if (JENIS_PAJAK.includes(type)) list.sort((a, b) => Number(a) - Number(b));
-            else if (type !== 'kontrak') list.sort((a, b) => a.localeCompare(b, 'id'));
+            else if (type === 'supplier' || type === 'alat') list.sort((a, b) => a.localeCompare(b, 'id'));
         }
         if (seq !== masterFormSeq) return;
         fillMasterSelect(type, result.nama);

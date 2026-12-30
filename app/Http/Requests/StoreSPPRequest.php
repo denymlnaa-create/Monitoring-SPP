@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 use App\Services\GoogleSheetsService;
+use App\Models\PilihanSpp;
 use App\Support\Rupiah;
 
 class StoreSPPRequest extends FormRequest
@@ -48,6 +49,9 @@ class StoreSPPRequest extends FormRequest
     {
         if ($this->has('no_spp') && is_string($this->input('no_spp'))) {
             $this->merge(['no_spp' => mb_strtoupper(trim($this->input('no_spp')), 'UTF-8')]);
+        }
+        if (is_string($this->input('jenis_spp'))) {
+            $this->merge(['jenis_spp' => PilihanSpp::jenisSpp($this->input('jenis_spp'))]);
         }
     }
 

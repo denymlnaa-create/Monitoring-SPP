@@ -348,10 +348,11 @@
                     <ol class="langkah space-y-2 text-sm text-slate-600">
                         <li>Pastikan <b>tahun</b> di bilah atas sudah benar, lalu klik <b>+ Tambah SPP</b>.</li>
                         <li>Isi formulir yang terdiri dari 4 tab: <b>Kontrak</b>, <b>Keuangan</b>, <b>Alur berkas</b>, dan <b>SP2D</b>. Pindah tab dengan tombol <b>Lanjut</b> atau klik nama tabnya.</li>
-                        <li>Untuk <b>nama PT</b>, <b>jenis alat</b>, dan <b>jenis kontrak</b>, klik kolom lalu ketik sebagian nama untuk mencari. Untuk menambahkan pilihan baru, klik <b>Tambah</b> lalu <b>Simpan</b>. Pilihan baru langsung terpilih dan bisa dipakai lagi.</li>
+                        <li>Untuk <b>nama PT</b>, <b>jenis alat</b>, <b>jenis kontrak</b>, <b>jenis SPP</b>, dan <b>sumber dana</b>, klik kolom lalu ketik sebagian nama untuk mencari. Untuk menambahkan pilihan baru, klik <b>Tambah</b> lalu <b>Simpan</b>. Pilihan baru langsung terpilih dan bisa dipakai lagi.</li>
+                        <li>Berkas baru memakai <b>SPP-LS</b> dan <b>RM</b>. Keduanya bisa diganti atau dikosongkan. Jenis SPP baru juga ditambahkan ke dropdown yang sudah ada di kolom Z. Sumber dana masuk ke kolom AA saat berkas disimpan.</li>
                         <li><b>Jenis kontrak</b> boleh dikosongkan. Kolom ini muncul jika judul AK1 di tab tahun yang dipilih adalah <b>JENIS KONTRAK</b>. Saat berkas disimpan, pilihan masuk ke kolom AK.</li>
                         <li>Di tab <b>Keuangan</b>, isi <b>Nilai tagihan / SPM</b> untuk satu pembayaran. Jika sesuai dengan dokumen, klik <b>Pakai contoh 2026</b> untuk menghitung PPN 11% yang sudah termasuk dalam tagihan dan PPh 1,5% dari nilai setelah PPN dikurangi.</li>
-                        <li>Tagihan sudah termasuk pajak. Pilih tarif PPN dan PPh yang sesuai atau klik <b>Tambah tarif</b>. Nominal otomatis dibulatkan ke rupiah terdekat. Isi 0 jika tidak ada pajak.</li>
+                        <li>Tagihan sudah termasuk pajak. Pilih tarif PPN dan PPh yang sesuai atau klik <b>Tambah tarif</b>. Nominal otomatis dibulatkan ke rupiah terdekat. Isi 0 jika tidak ada pajak. Total PPN dan PPh tidak boleh melebihi nilai tagihan.</li>
                         <li>Estimasi SP2D dihitung dari tagihan dikurangi PPN dan PPh. Isi nilai sesuai dokumen atau klik <b>Gunakan hasil perhitungan</b> untuk menyalin estimasi. Angka yang disalin bisa diedit. Jika pajak berubah, cek kembali nominal sebelum menyimpan.</li>
                         <li>Periksa nominal sebelum menyimpan. Pilih <b>Manual</b> jika nominal pada dokumen berbeda. PPN masuk ke kolom R dan PPh ke kolom S. Denda tetap diisi manual.</li>
                         <li>Klik <b>Simpan SPP</b>. Berkas langsung tersimpan ke spreadsheet dan muncul paling atas di tabel.</li>
@@ -479,6 +480,7 @@
                             ['Muncul pesan "Data tahun ... belum ada di spreadsheet".', 'Tab untuk tahun itu belum dibuat. Admin dapat menambahkannya lewat menu Tambah Tahun Baru.'],
                             ['Kenapa saya tidak melihat tombol Tambah SPP / Ubah / Hapus?', 'Akun Anda berperan Read Only. Hubungi admin bila tugas Anda memerlukan peran Editor.'],
                             ['Berkas yang baru diisi di spreadsheet belum tampil.', 'Tunggu sekitar 1 menit atau klik tanda "Tersinkron". Pastikan barisnya punya NO SPP atau No BAP/BAST/BAPP.'],
+                            ['Muncul peringatan data berkas sudah berubah.', 'Salin isian yang masih diperlukan sebelum menutup jendela. Setelah daftar diperbarui, buka kembali berkas dan periksa perubahan petugas lain sebelum mengisi ulang.'],
                             ['Saat menyimpan muncul pesan berwarna merah.', 'Baca pesannya: biasanya ada kolom wajib yang kosong, format angka salah, atau nomor sudah dipakai berkas lain. Kolom yang bermasalah ditandai merah.'],
                             ['Muncul pesan "Berkas tidak ditemukan".', 'Berkas mungkin baru dihapus atau nomornya diubah oleh orang lain. Muat ulang halaman.'],
                             ['Diminta login ulang padahal tidak keluar.', 'Sesi berakhir karena halaman terlalu lama dibiarkan. Masuk kembali seperti biasa.'],

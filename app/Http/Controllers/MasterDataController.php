@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\JenisAlat;
 use App\Models\JenisKontrak;
+use App\Models\PilihanSpp;
 use App\Models\SppRecord;
 use App\Models\Supplier;
 use App\Models\TarifPajak;
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Daftar pilihan dropdown di form SPP: nama PT / supplier, jenis alat dan jenis kontrak.
+ * Daftar pilihan bersama di form SPP.
  *
  * - PT: dropdown dimulai kosong; PT masuk daftar saat pertama kali ditambahkan lewat tombol "Tambah".
  * - Jenis alat: daftar tetap (sama dengan dropdown kolom JENIS ALAT di spreadsheet); alat baru
@@ -35,6 +36,8 @@ class MasterDataController extends Controller
             'suppliers' => Supplier::where('tampil_di_pilihan', true)->orderBy('nama')->pluck('nama'),
             'alat' => JenisAlat::orderBy('nama')->pluck('nama'),
             'kontrak' => JenisKontrak::orderBy('id')->pluck('nama'),
+            'jenis_spp' => PilihanSpp::where('kategori', 'jenis_spp')->orderBy('id')->pluck('nama'),
+            'sumber' => PilihanSpp::where('kategori', 'sumber')->orderBy('id')->pluck('nama'),
             'tarif' => TarifPajak::pilihan(),
         ]);
     }
@@ -58,8 +61,46 @@ class MasterDataController extends Controller
             'supplier' => $this->storeSupplier($nama),
             'alat' => $this->storeAlat($nama),
             'kontrak' => $this->storeKontrak($nama),
+            'jenis_spp', 'sumber' => $this->storePilihanSpp($type, $nama),
             default => abort(404),
         };
+    }
+
+    protected function storePilihanSpp(string $kategori, string $nama): JsonResponse
+    {
+        $nama = mb_strtoupper(trim($nama), 'UTF-8');
+        if ($nama === '' || str_starts_with($nama, '=') || mb_strlen($nama) > 255) {
+            return response()->json(['success' => false, 'message' => 'Isi nama pilihan yang valid.'], 422);
+        }
+
+        if ($kategori === 'jenis_spp') {
+            $nama = PilihanSpp::jenisSpp($nama);
+            $existing = PilihanSpp::where(compact('kategori', 'nama'))->first();
+            if ($existing) {
+                return $this->alreadyExists($existing->nama);
+            }
+            // Jangan tawarkan pilihan baru jika dropdown ketat di Z belum menerimanya.
+            try {
+                $this->sheets->addJenisSppToSheetValidation($nama);
+            } catch (Throwable $e) {
+                Log::warning('Gagal memperbarui dropdown jenis SPP.', ['error' => $e->getMessage()]);
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Dropdown jenis SPP di spreadsheet belum bisa diperbarui. Coba simpan pilihan lagi.',
+                ], 503);
+            }
+        }
+
+        $pilihan = PilihanSpp::firstOrCreate(compact('kategori', 'nama'));
+        if (! $pilihan->wasRecentlyCreated) {
+            return $this->alreadyExists($pilihan->nama);
+        }
+
+        $label = $kategori === 'jenis_spp' ? 'jenis SPP' : 'sumber dana';
+        $this->logCreated($label, $nama);
+
+        return $this->created($nama, "'{$nama}' ditambahkan ke daftar {$label}.");
     }
 
     protected function storeTarif(string $jenis, string $nama): JsonResponse
