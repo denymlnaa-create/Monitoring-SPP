@@ -342,7 +342,7 @@ class SPPController extends Controller
         $cek = fn (array $fields) => $baru || array_intersect($fields, $changed ?? []);
         $normalSp2d = static fn ($nomor) => mb_strtoupper(preg_replace('/\s+/u', '', (string) $nomor), 'UTF-8');
         $sp2d = $normalSp2d($data['no_sp2d'] ?? '');
-        $cekSp2d = $cek(['no_sp2d', 'ket']) && !in_array($sp2d, ['', '-'], true);
+        $cekSp2d = $cek(['no_sp2d', 'ket']) && !SppRules::nomorKosong($sp2d);
         $kontrak = SppKey::normalKontrak($data['nomor_kontrak'] ?? '');
         $pt = NamaPt::kunci((string) ($data['nama_supplier'] ?? ''));
         $pagu = $this->parseCurrency($data['nilai_kontrak'] ?? '');

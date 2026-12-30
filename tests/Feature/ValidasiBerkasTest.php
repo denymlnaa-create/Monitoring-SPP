@@ -65,6 +65,59 @@ class ValidasiBerkasTest extends TestCase
         return User::factory()->create(['role' => 'editor']);
     }
 
+    public function test_nomor_sp2d_semu_ditolak_saat_tambah_ubah_dan_sp2d_cepat(): void
+    {
+        $rows = ['A1' => $this->row('A1', $this->payload('A1'))];
+        $awal = $rows;
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $versi = $this->versiSpp('A1');
+        $cepat = ['year' => '2026', 'no_spp' => 'A1', 'stage' => 'sp2d', 'is_sp2d' => true];
+        $pencairan = ['tgl_sp2d' => '2026-05-17', 'nilai_sp2d' => '450'];
+
+        foreach (['', '  ', '-', '–', '—', ' - - ', 'N/A', ' n/a ', 'N / A'] as $nomor) {
+            $sp = ['no_sp2d' => $nomor] + $pencairan;
+            $this->postJson('/api/spp', $this->payload('A2', ['ket' => 'SP2D'] + $sp))
+                ->assertUnprocessable()->assertJsonValidationErrors('no_sp2d');
+            $this->putJson('/api/spp/A1', $versi + ['ket' => 'SP2D'] + $sp)
+                ->assertUnprocessable()->assertJsonValidationErrors('no_sp2d');
+            $this->postJson('/api/spp/milestone', $versi + $cepat + $sp)
+                ->assertUnprocessable()->assertJsonValidationErrors('no_sp2d');
+        }
+        $this->assertSame($awal, $rows);
+        $this->postJson('/api/spp/milestone', $versi + $cepat + $pencairan + ['no_sp2d' => 'SP2D-001/26'])->assertOk();
+        $this->assertSame('SP2D-001/26', $rows['A1']['no_sp2d']);
+    }
+
+    public function test_tanggal_lama_tetap_utuh_sampai_dikoreksi_dan_sp2d_memerlukan_tanggal_valid(): void
+    {
+        $rows = ['A1' => $this->row('A1', $this->payload('A1', [
+            'tgl_spm' => '00/01/1900', 'tgl_sp2d' => '29/02/25', 'no_sp2d' => '001', 'nilai_sp2d' => '450',
+        ]))];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $this->putJson('/api/spp/A1', $this->versiSpp('A1') + ['uraian' => 'Pembayaran termin 1'])->assertOk();
+        $this->assertSame('00/01/1900', $rows['A1']['tgl_spm']);
+        $this->assertSame('29/02/25', $rows['A1']['tgl_sp2d']);
+
+        $versi = $this->versiSpp('A1');
+        $this->putJson('/api/spp/A1', $versi + ['ket' => 'SP2D'])
+            ->assertUnprocessable()->assertJsonValidationErrors('tgl_sp2d');
+        $cepat = ['year' => '2026', 'no_spp' => 'A1', 'stage' => 'sp2d', 'is_sp2d' => true,
+            'date' => '2026-05-17', 'no_sp2d' => '001', 'nilai_sp2d' => '450'];
+        foreach (['', '29/02/25'] as $tanggal) {
+            $this->postJson('/api/spp/milestone', $versi + $cepat + ['tgl_sp2d' => $tanggal])
+                ->assertUnprocessable()->assertJsonValidationErrors('tgl_sp2d');
+        }
+        $this->assertSame('29/02/25', $rows['A1']['tgl_sp2d']);
+        $this->putJson('/api/spp/A1', $versi + ['ket' => 'SP2D', 'tgl_sp2d' => '17/05/26'])->assertOk();
+        $this->assertSame('17/05/26', $rows['A1']['tgl_sp2d']);
+        $this->assertSame('00/01/1900', $rows['A1']['tgl_spm']);
+        $this->putJson('/api/spp/A1', $this->versiSpp('A1') + ['tgl_spm' => ''])->assertOk();
+        $this->assertSame('', (string) $rows['A1']['tgl_spm']);
+        $this->assertSame('17/05/26', $rows['A1']['tgl_sp2d']);
+    }
+
     public function test_sp2d_petugas_pertama_tidak_tertimpa_oleh_form_lama(): void
     {
         $rows = ['U1' => $this->row('U1', [

@@ -239,13 +239,20 @@ class KeamananTest extends TestCase
             '-08 Desember 2026' => '2026-12-08',
             '4 Mei 2026' => '2026-05-04',
             '23/04/2026' => '2026-04-23',
+            '17/05/26' => '2026-05-17',
+            '17-05-26' => '2026-05-17',
+            '3.4.26 13:45' => '2026-04-03',
+            '29/02/24' => '2024-02-29',
+            '01/01/00' => '2000-01-01',
+            '30 Nop 26' => '2026-11-30',
+            '15 December 2026' => '2026-12-15',
             '2026-12-03' => '2026-12-03',
         ];
         foreach ($kasus as $teks => $harapan) {
             $this->assertSame($harapan, TanggalIndonesia::parse($teks)?->format('Y-m-d'), "Gagal membaca '{$teks}'");
         }
 
-        foreach (['00/01/1900', '31/02/2026', 'besok', '12 Foo 2026', ''] as $bukanTanggal) {
+        foreach (['00/01/1900', '31/02/2026', '29/02/25', '17-13-26', 'besok', '12 Foo 2026', '12 Mareeet 26', ''] as $bukanTanggal) {
             $this->assertNull(TanggalIndonesia::parse($bukanTanggal), "'{$bukanTanggal}' seharusnya tidak terbaca");
         }
     }

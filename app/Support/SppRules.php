@@ -40,6 +40,11 @@ class SppRules
         }, ARRAY_FILTER_USE_BOTH);
     }
 
+    public static function nomorKosong(string $nomor): bool
+    {
+        return preg_match('~^(?:[-–—\s]*|n\s*/\s*a)$~iu', trim($nomor)) === 1;
+    }
+
     /**
      * @param  array<string, mixed>  $row      Nilai yang berlaku setelah disimpan
      * @param  string[]|null         $changed  Kolom yang diubah; null = berkas baru (cek semua)
@@ -59,7 +64,7 @@ class SppRules
                 if ($get($field) === '') {
                     continue;
                 }
-                if (preg_match('~^(?:[-–—\s]+|n/a)$~iu', $get($field))) {
+                if (self::nomorKosong($get($field))) {
                     $errors[$field] = "Isi {$label} dengan nomor sebenarnya atau kosongkan kolom ini.";
                 }
                 break;
@@ -84,8 +89,8 @@ class SppRules
             }
         }
         if ($isSp2d && $touches(['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
-            if ($get('no_sp2d') === '') {
-                $errors['no_sp2d'] = 'Status SP2D wajib disertai Nomor SP2D.';
+            if (self::nomorKosong($get('no_sp2d'))) {
+                $errors['no_sp2d'] = 'Nomor SP2D wajib diisi dan tidak boleh hanya berupa tanda hubung atau N/A.';
             }
             if (!self::parseDate($get('tgl_sp2d'))) {
                 $errors['tgl_sp2d'] = 'Status SP2D wajib disertai Tanggal SP2D yang valid.';

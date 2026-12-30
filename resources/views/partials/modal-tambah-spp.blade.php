@@ -140,7 +140,7 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Jenis alat / barang <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span>
+                                Jenis alat / barang 
                             </label>
                             <div class="relative">
                             <select id="input_jenis_alat" name="jenis_alat"
@@ -152,13 +152,13 @@
                             @include('partials.master-tambah', ['type' => 'alat', 'label' => 'jenis alat / barang', 'placeholder' => 'Contoh: COMBINE HARVESTER'])
                         </div>
                         <div>
-                            <label class="block font-semibold text-slate-700 mb-1">Jumlah unit <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span></label>
+                            <label class="block font-semibold text-slate-700 mb-1">Jumlah unit </label>
                             <input type="text" id="input_unit" name="unit" placeholder="Contoh: 30"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
                     <div class="mt-3">
-                        <label class="block font-semibold text-slate-700 mb-1">Uraian pembayaran <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span></label>
+                        <label class="block font-semibold text-slate-700 mb-1">Uraian pembayaran </label>
                         <textarea id="input_uraian" name="uraian" rows="2" placeholder="Uraian singkat keperluan belanja / pengadaan..."
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935]"></textarea>
                     </div>
@@ -174,14 +174,14 @@
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Nilai kontrak <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span>
+                                Nilai kontrak 
                             </label>
                             <input type="text" id="input_nilai_kontrak" name="nilai_kontrak" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] font-semibold transition">
                         </div>
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Nilai tagihan / SPM <span class="text-[10px] font-normal text-slate-400">(bisa menyusul)</span>
+                                Nilai tagihan / SPM 
                             </label>
                             <input type="text" id="input_nilai_tagihan" name="nilai_tagihan" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] font-semibold transition">
@@ -201,7 +201,7 @@
                     <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
                         <h4 class="text-[11px] font-extrabold text-[#0e5935] uppercase tracking-wider">PAJAK &amp; POTONGAN</h4>
                         <button type="button" onclick="pakaiContohPajak()" class="text-[11px] font-semibold text-[#0e5935] hover:underline">
-                            <i class="fa-solid fa-calculator"></i> Pakai contoh 2026 (PPN 11% dan PPh 1,5%)
+                            <i class="fa-solid fa-calculator"></i> Pakai format 2026 (PPN 11% dan PPh 1,5%)
                         </button>
                     </div>
                     <p class="text-[11px] text-slate-500 mb-2">Nilai tagihan sudah termasuk pajak. Isi 0 jika tidak ada potongan.</p>
@@ -325,7 +325,7 @@
                 <div class="space-y-2.5">
                     
                     <!-- 1. Masuk berkas -->
-                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center space-x-3">
                             <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">1</span>
                             <div>
@@ -333,13 +333,13 @@
                                 <p class="text-[10px] text-slate-400">Berkas tagihan pertama kali diterima di bagian keuangan. Berkas baru: bila dikosongkan, otomatis diisi tanggal hari ini.</p>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-1.5">
+                        <div class="flex flex-col sm:items-end sm:max-w-xs">
                             <input type="date" id="input_tgl_masuk_berkas" name="tgl_masuk_berkas" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
 
                     <!-- 2. Cek kelengkapan -->
-                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center space-x-3">
                             <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">2</span>
                             <div>
@@ -347,13 +347,13 @@
                                 <p class="text-[10px] text-slate-400">Berkas dinyatakan lengkap dan sudah diverifikasi</p>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-1.5">
+                        <div class="flex flex-col sm:items-end sm:max-w-xs">
                             <input type="date" id="input_cek_kelengkapan" name="cek_kelengkapan" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
 
                     <!-- 3. Buat SPP -->
-                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center space-x-3">
                             <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">3</span>
                             <div>
@@ -361,13 +361,13 @@
                                 <p class="text-[10px] text-slate-400">SPP dibuat di aplikasi keuangan</p>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-1.5">
+                        <div class="flex flex-col sm:items-end sm:max-w-xs">
                             <input type="date" id="input_buat_spp" name="buat_spp" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
 
                     <!-- 4. KTU – TTD PPK -->
-                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center space-x-3">
                             <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">4</span>
                             <div>
@@ -375,13 +375,13 @@
                                 <p class="text-[10px] text-slate-400">Berkas diajukan dan ditandatangani PPK</p>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-1.5">
+                        <div class="flex flex-col sm:items-end sm:max-w-xs">
                             <input type="date" id="input_ktu_ttd_ppk" name="ktu_ttd_ppk" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
 
                     <!-- 5. Berkas kembali / rapikan -->
-                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center space-x-3">
                             <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">5</span>
                             <div>
@@ -389,13 +389,13 @@
                                 <p class="text-[10px] text-slate-400">Berkas kembali dari PPK untuk dirapikan dan diarsipkan</p>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-1.5">
+                        <div class="flex flex-col sm:items-end sm:max-w-xs">
                             <input type="date" id="input_berkas_kembali" name="berkas_kembali" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
 
                     <!-- 6. OTP PPK -->
-                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center space-x-3">
                             <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">6</span>
                             <div>
@@ -403,13 +403,13 @@
                                 <p class="text-[10px] text-slate-400">Pengesahan OTP oleh PPK di aplikasi SAKTI</p>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-1.5">
+                        <div class="flex flex-col sm:items-end sm:max-w-xs">
                             <input type="date" id="input_otp_ppk" name="otp_ppk" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                         </div>
                     </div>
 
                     <!-- 7. Diajukan ke SPM -->
-                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                    <div class="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center space-x-3">
                             <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-600 font-bold text-xs flex items-center justify-center">7</span>
                             <div>
@@ -417,7 +417,7 @@
                                 <p class="text-[10px] text-slate-400">Berkas final diserahkan ke bagian pengujian SPM</p>
                             </div>
                         </div>
-                        <div class="flex items-center space-x-1.5">
+                        <div class="flex flex-col sm:items-end sm:max-w-xs">
                             <input type="date" id="input_ke_spm" name="ke_spm" class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                         </div>
                     </div>

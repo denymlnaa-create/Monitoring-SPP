@@ -1066,6 +1066,7 @@ function openModalTambahSPP() {
 
     const form = document.getElementById('form-figma-spp');
     if (form) form.reset();
+    form?.querySelectorAll('input[type="date"][name]').forEach(field => isiTanggalSheet(field, ''));
 
     const hiddenOriginal = document.getElementById('edit_original_no_spp');
     if (hiddenOriginal) hiddenOriginal.value = '';
@@ -1119,13 +1120,12 @@ function openModalEditSPP(noSpp) {
     if (subtitleEl) subtitleEl.innerText = 'Perbarui data kontrak, keuangan, atau tahapan alur berkas.';
     if (submitBtn) submitBtn.innerText = 'Perbarui SPP';
 
+    form.querySelectorAll('input[type="date"][name]').forEach(field => isiTanggalSheet(field, row[field.name]));
+
     // Tab 1: Kontrak
     setInputValue('input_no_spp', row.no_spp);
     setInputValue('input_nomor_kontrak', row.nomor_kontrak);
-    setInputValue('input_tgl_mulai', formatDateForInput(row.tgl_mulai));
-    setInputValue('input_tgl_selesai', formatDateForInput(row.tgl_selesai));
     setInputValue('input_nomor_adendum', row.nomor_adendum);
-    setInputValue('input_tgl_adendum', formatDateForInput(row.tgl_adendum));
     prepareMasterSelects(row);
     setInputValue('input_unit', row.unit);
     setInputValue('input_uraian', row.uraian);
@@ -1138,26 +1138,14 @@ function openModalEditSPP(noSpp) {
     setInputValue('input_pph', row.pph);
     perbaruiPajak(false);
     setInputValue('input_denda', row.denda);
-    setInputValue('input_tgl_spp', formatDateForInput(row.tgl_spp));
-    setInputValue('input_tgl_spm', formatDateForInput(row.tgl_spm));
     setInputValue('input_no_bap', row.no_bap);
     setInputValue('input_no_bast', row.no_bast);
     setInputValue('input_no_bapp', row.no_bapp);
     setInputValue('input_kode_mak', row.kode_mak);
 
-    // Tab 3: Alur berkas
-    setInputValue('input_tgl_masuk_berkas', formatDateForInput(row.tgl_masuk_berkas));
-    setInputValue('input_cek_kelengkapan', formatDateForInput(row.cek_kelengkapan));
-    setInputValue('input_buat_spp', formatDateForInput(row.buat_spp));
-    setInputValue('input_ktu_ttd_ppk', formatDateForInput(row.ktu_ttd_ppk));
-    setInputValue('input_berkas_kembali', formatDateForInput(row.berkas_kembali));
-    setInputValue('input_otp_ppk', formatDateForInput(row.otp_ppk));
-    setInputValue('input_ke_spm', formatDateForInput(row.ke_spm));
-
     // Tab 4: SP2D
     setSelectKeepValue('input_ket', row.ket);
     setInputValue('input_no_sp2d', row.no_sp2d);
-    setInputValue('input_tgl_sp2d', formatDateForInput(row.tgl_sp2d));
     siapkanNominalSp2d(row.nilai_sp2d);
     setInputValue('input_catatan', row._catatan);
 
@@ -1198,6 +1186,12 @@ function collectSppFormValues(form) {
     new FormData(form).forEach((val, key) => {
         if (key !== 'edit_original_no_spp') values[key] = String(val);
     });
+    // Kotak tanggal tidak bisa memuat teks lama. Pertahankan nilainya untuk perbandingan
+    // sampai petugas memilih tanggal pengganti atau mencentang penghapusan.
+    form.querySelectorAll('[data-hapus-tanggal]').forEach(box => {
+        const key = box.dataset.hapusTanggal;
+        if (!box.checked && values[key] === '') values[key] = box.dataset.asli;
+    });
     return values;
 }
 
@@ -1229,8 +1223,11 @@ function removeExtraSelectOptions() {
 }
 
 const BULAN_INPUT = {
-    jan: 1, feb: 2, peb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, agt: 8, ags: 8, aug: 8,
-    sep: 9, okt: 10, oct: 10, nov: 11, nop: 11, des: 12, dec: 12,
+    jan: 1, januari: 1, january: 1, feb: 2, februari: 2, february: 2, peb: 2, pebruari: 2,
+    mar: 3, maret: 3, march: 3, apr: 4, april: 4, mei: 5, may: 5, jun: 6, juni: 6, june: 6,
+    jul: 7, juli: 7, july: 7, agu: 8, agt: 8, ags: 8, aug: 8, agustus: 8, august: 8,
+    sep: 9, sept: 9, september: 9, okt: 10, oktober: 10, oct: 10, october: 10,
+    nov: 11, november: 11, nop: 11, nopember: 11, des: 12, desember: 12, dec: 12, december: 12,
 };
 // Sama dengan TanggalIndonesia::normalize(): buang tanda di depan, jam di belakang, dan koma
 function normalizeSheetDate(value) {
@@ -1253,19 +1250,59 @@ function formatDateForInput(dateStr) {
     if (ymd) {
         return isoDateOrEmpty(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
     }
-    const dmy = trimmed.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-    if (dmy) {
-        return isoDateOrEmpty(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
-    }
-    // "04 Mei 2026", "4 maret 2026", "14-Apr-26", "21sept 2026", "03-Des-2026"
-    const named = trimmed.match(/^(\d{1,2})[\s\-.]*([A-Za-z]+)\.?[\s\-.]*(\d{4}|\d{2})$/);
-    if (named) {
-        const month = BULAN_INPUT[named[2].slice(0, 3).toLowerCase()];
-        const year = named[3].length === 2 ? 2000 + Number(named[3]) : Number(named[3]);
-        return isoDateOrEmpty(year, month, Number(named[1]));
-    }
-    return '';
+    const dmy = trimmed.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})$/)
+        || trimmed.match(/^(\d{1,2})[\s\-.]*([A-Za-z]+)\.?[\s\-.]*(\d{4}|\d{2})$/);
+    if (!dmy) return '';
+    const month = Number(dmy[2]) || BULAN_INPUT[dmy[2].toLowerCase()];
+    const year = dmy[3].length === 2 ? 2000 + Number(dmy[3]) : Number(dmy[3]);
+    return isoDateOrEmpty(year, month, Number(dmy[1]));
 }
+
+function tanggalDetail(value) {
+    const raw = String(value ?? '').trim();
+    return raw && !formatDateForInput(raw) ? `${raw} (tanggal tidak terbaca)` : raw;
+}
+
+function isiTanggalSheet(field, value) {
+    const id = field.id + '-peringatan';
+    const lama = document.getElementById(id);
+    if (lama) {
+        lama.remove();
+        field.removeAttribute('aria-describedby');
+    }
+    const raw = String(value ?? '').trim();
+    const cepat = field.id === 'quick-sp2d-tanggal';
+    field.value = cepat && !raw ? getLocalTodayDate() : formatDateForInput(raw);
+    if (!raw || field.value) return;
+
+    const info = document.createElement('div');
+    info.id = id;
+    info.className = 'mt-1 text-[11px] leading-relaxed text-amber-800 break-words';
+    info.textContent = `Tanggal “${raw}” tidak terbaca. ` + (cepat
+        ? 'Pilih tanggal yang benar sebelum menerbitkan SP2D.'
+        : 'Biarkan kosong untuk mempertahankannya atau pilih tanggal pengganti.');
+    if (!cepat) {
+        const label = document.createElement('label');
+        label.className = 'block cursor-pointer mt-1';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.dataset.hapusTanggal = field.name;
+        box.dataset.asli = raw;
+        label.append(box, ' Hapus tanggal lama saat disimpan');
+        info.append(label);
+    }
+    field.insertAdjacentElement('afterend', info);
+    field.setAttribute('aria-describedby', id);
+}
+
+document.addEventListener('input', ({ target }) => {
+    if (target?.type !== 'date') return;
+    const info = document.getElementById(target.id + '-peringatan');
+    if (!info) return;
+    info.hidden = Boolean(target.value);
+    const box = info.querySelector('[data-hapus-tanggal]');
+    if (box) box.checked = false;
+});
 
 // ===== Pengaman form Tambah/Ubah SPP: tidak gampang tertutup & isian tidak hilang =====
 let sppFormBaseline = null;
@@ -1698,6 +1735,12 @@ function clearSppFieldErrors() {
         });
 }
 
+function nomorKosong(nomor) {
+    return /^(?:[-–—\s]*|n\s*\/\s*a)$/i.test(nomor.trim());
+}
+
+const PESAN_NOMOR_SP2D = 'Nomor SP2D wajib diisi dan tidak boleh hanya berupa tanda hubung atau N/A.';
+
 /**
  * Aturan format & antar-kolom (cermin SppRules di server). Saat edit, aturan hanya dicek
  * bila salah satu kolomnya diubah, supaya data lama yang belum lengkap tidak menghalangi.
@@ -1725,7 +1768,7 @@ function collectSppRuleErrors(values, changedKeys) {
     if (touches(nomor)) {
         const kunci = nomor.find(k => get(k) !== '');
         if (!kunci) add('no_spp', 'Isi NO SPP, atau No BAP / BAST / BAPP bila NO SPP belum ada.');
-        else if (/^(?:[-–—\s]+|n\/a)$/i.test(get(kunci))) {
+        else if (nomorKosong(get(kunci))) {
             add(kunci, `Isi ${SPP_NOMOR_BERKAS[kunci]} dengan nomor sebenarnya atau kosongkan kolom ini.`);
         }
     }
@@ -1747,8 +1790,8 @@ function collectSppRuleErrors(values, changedKeys) {
         if (terisi) add(terisi, 'Berkas Ditolak masih berisi data SP2D. Periksa status atau kosongkan nomor, tanggal, dan nilai SP2D.');
     }
     if (get('ket').toUpperCase() === 'SP2D' && touches(['ket', ...pencairan])) {
-        if (!get('no_sp2d')) add('no_sp2d', 'Status SP2D wajib disertai Nomor SP2D.');
-        if (!get('tgl_sp2d')) add('tgl_sp2d', 'Status SP2D wajib disertai Tanggal SP2D.');
+        if (nomorKosong(get('no_sp2d'))) add('no_sp2d', PESAN_NOMOR_SP2D);
+        if (!formatDateForInput(get('tgl_sp2d'))) add('tgl_sp2d', 'Status SP2D wajib disertai Tanggal SP2D yang valid.');
         if (!get('nilai_sp2d') || money('nilai_sp2d') <= 0) add('nilai_sp2d', 'Status SP2D wajib disertai Nilai SP2D lebih dari Rp 0.');
     }
     if (get('ket').toUpperCase() === 'SP2D') {
@@ -2005,7 +2048,7 @@ async function handleFigmaSubmit(e) {
     // Pengingat: Nomor SP2D sudah diisi tapi status masih Dalam proses
     const ketSelect = document.getElementById('input_ket');
     const noSp2dVal = (document.getElementById('input_no_sp2d')?.value || '').trim();
-    if (ketSelect && noSp2dVal && ketSelect.value === '') {
+    if (ketSelect && !nomorKosong(noSp2dVal) && ketSelect.value === '') {
         if (confirm(`Nomor SP2D sudah diisi (${noSp2dVal}), tapi status masih "Dalam proses".\n\nUbah status menjadi SP2D sekarang?\n(Pilih Batal untuk menyimpan tanpa mengubah status.)`)) {
             ketSelect.value = 'SP2D';
         }
@@ -2038,8 +2081,7 @@ async function handleFigmaSubmit(e) {
     const data = { year: currentYear };
 
     if (isEditMode) {
-        // Hanya kirim kolom yang diubah. Kolom lain (mis. tanggal berformat "04 Mei 2026" yang
-        // tidak bisa ditampilkan di kotak tanggal) dibiarkan apa adanya di spreadsheet.
+        // Hanya kirim kolom yang diubah agar teks dan format tanggal lama tetap utuh.
         const initial = editInitialValues || {};
         Object.keys(values).forEach((key) => {
             if (values[key] !== (initial[key] ?? '')) data[key] = values[key];
@@ -2150,7 +2192,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     
     let masaKontrak = '-';
     if (row.tgl_mulai || row.tgl_selesai) {
-        masaKontrak = `${row.tgl_mulai || '?'} s/d ${row.tgl_selesai || '?'}`;
+        masaKontrak = `${tanggalDetail(row.tgl_mulai) || '?'} s/d ${tanggalDetail(row.tgl_selesai) || '?'}`;
     }
     document.getElementById('detail-masa-kontrak').innerText = masaKontrak;
     document.getElementById('detail-uraian').innerText = row.uraian || 'Tidak ada uraian pembayaran.';
@@ -2190,10 +2232,10 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     setDetailText('detail-no-bap', row.no_bap);
     setDetailText('detail-no-bast', row.no_bast);
     setDetailText('detail-no-bapp', row.no_bapp);
-    setDetailText('detail-tgl-spp', row.tgl_spp);
-    setDetailText('detail-tgl-spm', row.tgl_spm);
+    setDetailText('detail-tgl-spp', tanggalDetail(row.tgl_spp));
+    setDetailText('detail-tgl-spm', tanggalDetail(row.tgl_spm));
     setDetailText('detail-no-urut', row.no_urut);
-    const adendum = [row.nomor_adendum, row.tgl_adendum].map(v => String(v ?? '').trim()).filter(Boolean).join(' • ');
+    const adendum = [row.nomor_adendum, tanggalDetail(row.tgl_adendum)].map(v => String(v ?? '').trim()).filter(Boolean).join(' • ');
     setDetailText('detail-adendum', adendum || '');
     if (!adendum) document.getElementById('detail-adendum').innerText = 'Tidak ada';
 
@@ -2213,7 +2255,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
     const canEdit = isEditorUser();
     let mHtml = '';
     milestones.forEach((m) => {
-        const raw = String(m.date || '').trim();
+        const raw = String(m.date ?? '').trim();
         const isoValue = formatDateForInput(raw);
         // Tahap 1 selalu selesai: berkas yang tercatat pasti sudah masuk
         const isDone = Boolean(raw) || isSP2D || m.num === 1;
@@ -2224,14 +2266,16 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
             // Tanggal teks di sheet yang tidak bisa dibaca kotak tanggal (mis. "18 April") tetap
             // ditampilkan di sampingnya, dan tidak ikut terkirim kecuali kotaknya diubah.
             actionCol = `
-                <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 min-w-0">
+                <div class="flex flex-col sm:items-end gap-1.5 min-w-0 sm:max-w-xs">
                     ${tanpaTanggal ? '<span data-tanpa-tanggal class="text-[10px] text-slate-500">Tanggal belum dicatat</span>' : ''}
-                    ${raw && !isoValue ? `<span class="text-[10px] text-slate-500" title="Isi di spreadsheet">${escapeHtml(raw)}</span>` : ''}
+                    ${raw && !isoValue ? `<span data-tanggal-lama class="text-[11px] text-amber-800 break-words">Tanggal “${escapeHtml(raw)}” tidak terbaca</span>` : ''}
                     <input type="date" aria-label="Tanggal ${m.name}" data-stage="${m.key}" data-initial="${isoValue}" value="${isoValue}"
                         oninput="onDetailMilestoneInput(this)"
                         class="w-full sm:w-auto min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] bg-white">
                 </div>
             `;
+        } else if (raw && !isoValue) {
+            actionCol = `<span class="text-[11px] text-amber-800 break-words">${escapeHtml(tanggalDetail(raw))}</span>`;
         } else if (raw) {
             actionCol = `<span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold text-[10px] border border-emerald-200"><i class="fa-regular fa-calendar-check text-[9px]"></i><span>${escapeHtml(raw)}</span></span>`;
         } else if (isSP2D) {
@@ -2251,7 +2295,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
                         <span class="text-[10px] text-slate-400 block sm:inline sm:ml-2">${m.desc}</span>
                     </div>
                 </div>
-                <div class="shrink-0">${actionCol}</div>
+                <div class="min-w-0 sm:max-w-xs">${actionCol}</div>
             </div>
         `;
     });
@@ -2267,7 +2311,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
         if (seksiSp2d) seksiSp2d.classList.remove('hidden');
         if (quickSp2d) quickSp2d.classList.add('hidden');
         document.getElementById('detail-sp2d-nomor').innerText = row.no_sp2d || '-';
-        document.getElementById('detail-sp2d-tanggal').innerText = row.tgl_sp2d || '-';
+        document.getElementById('detail-sp2d-tanggal').innerText = tanggalDetail(row.tgl_sp2d) || '-';
         document.getElementById('detail-sp2d-nilai').innerText = nilaiSp2dTerisi || 'Belum diisi, tidak masuk total SP2D';
     } else {
         if (seksiSp2d) seksiSp2d.classList.add('hidden');
@@ -2318,10 +2362,11 @@ function onDetailMilestoneInput(el) {
     const icon = row?.querySelector('.milestone-icon');
     if (icon) {
         const num = Array.from(document.querySelectorAll('#detail-milestone-list input[data-stage]')).indexOf(el) + 1;
-        const hasText = row.querySelector('span[title="Isi di spreadsheet"]') && !el.dataset.initial && !el.value;
+        const hasText = row.querySelector('[data-tanggal-lama]') && !el.dataset.initial && !el.value;
         icon.outerHTML = milestoneIcon(num, num === 1 || Boolean(el.value) || hasText || detailMilestoneIsSp2d);
     }
     row?.querySelector('[data-tanpa-tanggal]')?.classList.toggle('hidden', Boolean(el.value));
+    row?.querySelector('[data-tanggal-lama]')?.classList.toggle('hidden', Boolean(el.value));
     updateDetailMilestoneState();
 }
 
@@ -2393,7 +2438,7 @@ const KOLOM_SP2D_CEPAT = ['quick-sp2d-nomor', 'quick-sp2d-tanggal', 'quick-sp2d-
 function siapkanSp2dCepat(row, pertahankanIsian = false) {
     if (!pertahankanIsian) {
         setInputValue('quick-sp2d-nomor', row.no_sp2d || '');
-        setInputValue('quick-sp2d-tanggal', formatDateForInput(row.tgl_sp2d) || getLocalTodayDate());
+        isiTanggalSheet(document.getElementById('quick-sp2d-tanggal'), row.tgl_sp2d);
         setInputValue('quick-sp2d-nilai', teksNilaiPositif(row.nilai_sp2d));
         delete document.getElementById('quick-sp2d-nilai').dataset.dariEstimasi;
         KOLOM_SP2D_CEPAT.forEach(id => {
@@ -2413,7 +2458,7 @@ async function quickMarkSP2D() {
     }
 
     const noSp2d = (document.getElementById('quick-sp2d-nomor')?.value || '').trim();
-    const tglSp2d = (document.getElementById('quick-sp2d-tanggal')?.value || '').trim() || getLocalTodayDate();
+    const tglSp2d = (document.getElementById('quick-sp2d-tanggal')?.value || '').trim();
     const nilaiSp2d = (document.getElementById('quick-sp2d-nilai')?.value || '').trim();
 
     // Nomor, tanggal, dan nilai SP2D wajib diisi; nilai tidak boleh melebihi tagihan
@@ -2429,8 +2474,8 @@ async function quickMarkSP2D() {
         return;
     }
     const quickErrors = [];
-    if (!noSp2d) quickErrors.push(['quick-sp2d-nomor', 'Nomor SP2D wajib diisi.']);
-    if (!(document.getElementById('quick-sp2d-tanggal')?.value || '').trim()) quickErrors.push(['quick-sp2d-tanggal', 'Tanggal SP2D wajib diisi.']);
+    if (nomorKosong(noSp2d)) quickErrors.push(['quick-sp2d-nomor', PESAN_NOMOR_SP2D]);
+    if (!formatDateForInput(tglSp2d)) quickErrors.push(['quick-sp2d-tanggal', 'Tanggal SP2D wajib diisi dengan tanggal yang valid.']);
     if (!nilaiSp2d || !SPP_CURRENCY_PATTERN.test(nilaiSp2d) || parseCurrencyClient(nilaiSp2d) <= 0) {
         quickErrors.push(['quick-sp2d-nilai', 'Nilai SP2D wajib diisi berupa angka lebih dari Rp 0.']);
     } else if (String(detailRow.nilai_tagihan || '').trim() && parseCurrencyClient(nilaiSp2d) > parseCurrencyClient(detailRow.nilai_tagihan)) {

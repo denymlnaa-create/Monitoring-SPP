@@ -181,6 +181,101 @@ test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async 
     assert.equal(netto.value, '');
 });
 
+test('Tanggal pendek mengikuti urutan hari, bulan, tahun dan memeriksa kalender', () => {
+    const { context } = halaman();
+    for (const [raw, iso] of [
+        ['17/05/26', '2026-05-17'], ['17-05-26', '2026-05-17'], ['3.4.26 13:45', '2026-04-03'],
+        ['29/02/24', '2024-02-29'], ['01/01/00', '2000-01-01'], ['17 Mei 26', '2026-05-17'],
+        ['21sept 2026', '2026-09-21'], ['22, Sep 2026  084849', '2026-09-22'], ['30 Nop 26', '2026-11-30'],
+        ['15 December 2026', '2026-12-15'],
+    ]) assert.equal(context.formatDateForInput(raw), iso, raw);
+    for (const raw of ['00/01/1900', '29/02/25', '17-13-26', '12 Mareeet 26', '-', '']) {
+        assert.equal(context.formatDateForInput(raw), '', raw);
+    }
+    assert.equal(context.tanggalDetail('17/05/26'), '17/05/26');
+    assert.equal(context.tanggalDetail('00/01/1900'), '00/01/1900 (tanggal tidak terbaca)');
+    assert.equal(context.tanggalDetail(''), '');
+});
+
+test('Ubah mempertahankan tanggal yang tidak terbaca kecuali diganti atau dihapus secara sengaja', () => {
+    const { context } = halaman();
+    const box = { dataset: { hapusTanggal: 'tgl_sp2d', asli: '00/01/1900' }, checked: false };
+    const form = { querySelectorAll: () => [box] };
+    context.FormData = class extends Map {
+        constructor() { super([['tgl_sp2d', form.tanggal || '']]); }
+    };
+    const nilai = () => context.collectSppFormValues(form).tgl_sp2d;
+    assert.equal(nilai(), '00/01/1900');
+    assert.equal(context.collectSppRuleErrors({ ket: 'SP2D', no_sp2d: '001', tgl_sp2d: nilai() }, ['ket'])[0].field, 'tgl_sp2d');
+    form.tanggal = '2026-05-17';
+    assert.equal(nilai(), '2026-05-17');
+    form.tanggal = '';
+    assert.equal(nilai(), '00/01/1900');
+    box.checked = true;
+    assert.equal(nilai(), '');
+});
+
+test('SP2D Cepat memperingatkan tanggal lama yang tidak terbaca dan menunggu pilihan petugas', async () => {
+    const { context, element, calls, run } = halaman();
+    const field = element('quick-sp2d-tanggal');
+    field.type = 'date';
+    field.setAttribute = field.removeAttribute = () => {};
+    let info, pesan;
+    context.document.createElement = () => ({ querySelector: () => null, remove() { info = null; } });
+    const cari = context.document.getElementById;
+    context.document.getElementById = id => id === info?.id ? info : cari(id);
+    field.insertAdjacentElement = (pos, el) => { info = el; };
+    element('quick-sp2d-nilai');
+    element('quick-sp2d-nomor');
+    context.showToast = msg => { pesan = msg; };
+    const row = { no_spp: 'A1', no_sp2d: '001', tgl_sp2d: '00/01/1900', nilai_tagihan: '500', nilai_sp2d: '450' };
+    context.row = row;
+    run("allSPPRows = [row]; currentDetailNoSpp = 'A1'; currentYear = '2026'");
+    context.catatVersiSpp(element('modal-detail-spp'), { _versi: 'versi-awal' });
+    context.siapkanSp2dCepat(row);
+    assert.equal(field.value, '');
+    assert.match(info.textContent, /00\/01\/1900.*tidak terbaca/);
+    await context.quickMarkSP2D();
+    assert.match(pesan, /Tanggal SP2D/);
+    assert.equal(calls.length, 0);
+    field.value = '2026-05-17';
+    field.dispatchEvent(new Event('input'));
+    assert.equal(info.hidden, true);
+    context.siapkanSp2dCepat(row, true);
+    const pending = context.quickMarkSP2D();
+    assert.equal(JSON.parse(calls[0].options.body).tgl_sp2d, '2026-05-17');
+    calls[0].resolve(null);
+    await pending;
+    context.siapkanSp2dCepat({ ...row, tgl_sp2d: '17-05-26' });
+    assert.equal(field.value, '2026-05-17');
+    assert.equal(info, null);
+    context.siapkanSp2dCepat({ ...row, tgl_sp2d: '' });
+    assert.equal(field.value, context.getLocalTodayDate());
+});
+
+test('Nomor kosong, tanda hubung dan N/A tidak bisa menerbitkan SP2D di ketiga form', async () => {
+    const { context, element, calls, run } = halaman();
+    const nomor = element('quick-sp2d-nomor');
+    element('quick-sp2d-tanggal').value = '2026-05-17';
+    element('quick-sp2d-nilai').value = '450';
+    run("currentDetailNoSpp = 'A1'");
+    let pesan;
+    context.showToast = msg => { pesan = msg; };
+    const row = { no_spp: 'A1', ket: 'SP2D', tgl_sp2d: '17/05/26', nilai_sp2d: '450',
+        jenis_alat: 'DRONE', nilai_tagihan: '500', nilai_kontrak: '1000', unit: '10', uraian: 'Termin 1' };
+    for (const raw of ['', '  ', '-', ' - - ', '—', '–', 'N/A', 'n/a', ' N / A ']) {
+        nomor.value = row.no_sp2d = raw;
+        for (const changed of [null, ['ket'], ['no_sp2d']]) {
+            assert.equal(context.collectSppRuleErrors(row, changed)[0].field, 'no_sp2d');
+        }
+        assert.equal(context.collectSppRuleErrors(row, ['uraian']).length, 0);
+        await context.quickMarkSP2D();
+        assert.match(pesan, /Nomor SP2D/);
+    }
+    assert.equal(calls.length, 0);
+    assert.equal(context.collectSppRuleErrors({ ...row, no_sp2d: 'SP2D-001/26' }, null).length, 0);
+});
+
 test('SP2D Cepat menunggu pilihan petugas, mempertahankan nominal lama dan mengirim koreksi manual', async () => {
     const { context, element, calls, run } = halaman();
     const nominal = element('quick-sp2d-nilai');
