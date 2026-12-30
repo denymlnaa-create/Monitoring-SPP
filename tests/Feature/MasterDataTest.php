@@ -49,6 +49,9 @@ class MasterDataTest extends TestCase
             ->assertSee('id="input_tarif_pph"', false)
             ->assertDontSee('id="input_metode_ppn"', false)
             ->assertSee('id="pajak-netto"', false)
+            ->assertSee('id="hitung-netto"', false)
+            ->assertSee('id="quick-hitung-netto"', false)
+            ->assertSee('Gunakan hasil perhitungan')
             ->assertSee('id="detail-jenis-kontrak"', false);
 
         $this->actingAs(User::factory()->create(['role' => 'read_only']))->get('/')

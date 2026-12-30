@@ -126,6 +126,30 @@ class ValidasiBerkasTest extends TestCase
         $this->assertSame('9.849.999', $rows['A1']['nilai_sp2d']);
     }
 
+    public function test_sp2d_cepat_menunggu_nominal_petugas_dan_merekap_koreksi_manual(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $this->postJson('/api/spp', $this->payload('U1', [
+            'nilai_kontrak' => '20.000.000', 'nilai_tagihan' => '11.100.000',
+            'pajak' => ['ppn' => '11', 'pph' => '1.5'], 'ppn' => '1.100.000', 'pph' => '150.000',
+        ]))->assertCreated();
+        $this->assertSame('', $rows['U1']['nilai_sp2d']);
+
+        $quick = [
+            'year' => '2026', 'no_spp' => 'U1', 'stage' => 'sp2d', 'is_sp2d' => true,
+            'no_sp2d' => '009', 'tgl_sp2d' => '2026-12-01', 'sp2d_otomatis' => false,
+        ];
+        $this->postJson('/api/spp/milestone', $quick + ['nilai_sp2d' => ''])
+            ->assertUnprocessable()->assertJsonValidationErrors('nilai_sp2d');
+        $this->assertSame('', $rows['U1']['ket']);
+        $this->postJson('/api/spp/milestone', $quick + ['nilai_sp2d' => '9.849.000'])->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('data.0.nilai_sp2d', '9.849.000')
+            ->assertJsonPath('metrics.total_nilai_sp2d', 9849000);
+    }
+
     public function test_pajak_otomatis_wajib_punya_dasar_dan_tarif_valid_termasuk_nol(): void
     {
         $rows = [];

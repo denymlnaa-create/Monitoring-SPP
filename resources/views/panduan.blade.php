@@ -352,7 +352,7 @@
                         <li><b>Jenis kontrak</b> boleh dikosongkan. Kolom ini muncul jika judul AK1 di tab tahun yang dipilih adalah <b>JENIS KONTRAK</b>. Saat berkas disimpan, pilihan masuk ke kolom AK.</li>
                         <li>Di tab <b>Keuangan</b>, isi <b>Nilai tagihan / SPM</b> untuk satu pembayaran. Jika sesuai dengan dokumen, klik <b>Pakai contoh 2026</b> untuk menghitung PPN 11% yang sudah termasuk dalam tagihan dan PPh 1,5% dari nilai setelah PPN dikurangi.</li>
                         <li>Tagihan sudah termasuk pajak. Pilih tarif PPN dan PPh yang sesuai atau klik <b>Tambah tarif</b>. Nominal otomatis dibulatkan ke rupiah terdekat. Isi 0 jika tidak ada pajak.</li>
-                        <li>Perkiraan SP2D dihitung dari tagihan dikurangi PPN dan PPh. Saat status <b>SP2D</b> dipilih, nilai netto terisi jika potongan lengkap. Sesuaikan dengan dokumen atau klik <b>Gunakan hasil hitung</b> untuk kembali ke perhitungan otomatis.</li>
+                        <li>Estimasi SP2D dihitung dari tagihan dikurangi PPN dan PPh. Isi nilai sesuai dokumen atau klik <b>Gunakan hasil perhitungan</b> untuk menyalin estimasi. Angka yang disalin bisa diedit. Jika pajak berubah, cek kembali nominal sebelum menyimpan.</li>
                         <li>Periksa nominal sebelum menyimpan. Pilih <b>Manual</b> jika nominal pada dokumen berbeda. PPN masuk ke kolom R dan PPh ke kolom S. Denda tetap diisi manual.</li>
                         <li>Klik <b>Simpan SPP</b>. Berkas langsung tersimpan ke spreadsheet dan muncul paling atas di tabel.</li>
                     </ol>
@@ -396,7 +396,7 @@
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">b. Menandai SP2D terbit</h3>
                     <ol class="langkah space-y-2 text-sm text-slate-600">
                         <li>Buka detail berkas dalam proses. Lengkapi nomor SPP atau nomor BA dan kolom yang masih kosong lewat <b>Ubah</b>. Bila Anda mengubah tanggal tahapan, klik <b>Simpan tahapan</b> terlebih dahulu.</li>
-                        <li>Di bagian <b>Penerbitan SP2D Cepat</b>, isi nomor dan tanggal. Cek nilai netto yang terisi dari nominal tersimpan atau hasil hitung. Jika data pajak belum lengkap, isi nilai sesuai dokumen.</li>
+                        <li>Di bagian <b>Penerbitan SP2D Cepat</b>, periksa nomor, tanggal dan nilai SP2D. Nominal yang sudah tersimpan tetap tampil. Jika kolom kosong, ketik nilai resmi atau klik <b>Gunakan hasil perhitungan</b> bila estimasinya sesuai.</li>
                         <li>Klik <b>Tandai SP2D Terbit</b>. Status berkas berubah menjadi SP2D terbit.</li>
                     </ol>
 

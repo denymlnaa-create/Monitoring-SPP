@@ -1029,7 +1029,7 @@ function openModalTambahSPP() {
     editInitialValues = null;
     prepareMasterSelects('', '');
     perbaruiPajak(false);
-    siapkanNetto(false);
+    siapkanNominalSp2d();
     clearSppFieldErrors();
     sppFormBaseline = form ? collectSppFormValues(form) : null;
     restoreSppDraft(form);
@@ -1105,8 +1105,7 @@ function openModalEditSPP(noSpp) {
     setSelectKeepValue('input_ket', row.ket);
     setInputValue('input_no_sp2d', row.no_sp2d);
     setInputValue('input_tgl_sp2d', formatDateForInput(row.tgl_sp2d));
-    setInputValue('input_nilai_sp2d', row.nilai_sp2d);
-    siapkanNetto(String(row.nilai_sp2d ?? '').trim() !== '');
+    siapkanNominalSp2d(row.nilai_sp2d);
     setInputValue('input_catatan', row._catatan);
 
     // Simpan isi awal: saat disimpan hanya kolom yang benar-benar diubah yang dikirim
@@ -1248,7 +1247,10 @@ function saveSppDraftNow() {
     if (!form || !modal || modal.classList.contains('hidden') || isSppEditMode()) return;
     try {
         if (isSppFormDirty()) {
-            localStorage.setItem(sppDraftKey(), JSON.stringify({ savedAt: Date.now(), values: collectSppFormValues(form), sp2dManual, sheetId: activeSheetId }));
+            localStorage.setItem(sppDraftKey(), JSON.stringify({
+                savedAt: Date.now(), values: collectSppFormValues(form), sheetId: activeSheetId,
+                dariEstimasi: memakaiEstimasi(document.getElementById('input_nilai_sp2d')),
+            }));
         } else {
             localStorage.removeItem(sppDraftKey());
         }
@@ -1301,7 +1303,10 @@ function restoreSppDraft(form) {
         }
         if (el.hasAttribute && el.hasAttribute('data-terbilang')) updateTerbilangHint(el);
     });
-    siapkanNetto(draft.sp2dManual ?? Boolean(values.nilai_sp2d));
+    // Draf versi lama dapat berisi estimasi yang belum pernah dipilih petugas.
+    const nominal = document.getElementById('input_nilai_sp2d');
+    if (draft.sp2dManual === false) setInputValue('input_nilai_sp2d', '');
+    if (draft.dariEstimasi) nominal.dataset.dariEstimasi = '1';
     perbaruiPajak();
     showSppDraftNotice(true, draft.savedAt);
 }
@@ -1315,7 +1320,7 @@ function discardSppDraft() {
     removeExtraSelectOptions();
     prepareMasterSelects('', '');
     perbaruiPajak(false);
-    siapkanNetto(false);
+    siapkanNominalSp2d();
     if (form) {
         form.querySelectorAll('[data-terbilang]').forEach((el) => updateTerbilangHint(el));
         sppFormBaseline = collectSppFormValues(form);
@@ -1849,7 +1854,6 @@ async function handleFigmaSubmit(e) {
     if (ketSelect && noSp2dVal && ketSelect.value === '') {
         if (confirm(`Nomor SP2D sudah diisi (${noSp2dVal}), tapi status masih "Dalam proses".\n\nUbah status menjadi SP2D sekarang?\n(Pilih Batal untuk menyimpan tanpa mengubah status.)`)) {
             ketSelect.value = 'SP2D';
-            perbaruiNetto();
         }
     }
 
@@ -2122,17 +2126,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
         if (quickSp2d) {
             if (isEditorUser() && !isDitolak && rowKey(row)) {
                 quickSp2d.classList.remove('hidden');
-                if (!preserveQuickDate) {
-                    setInputValue('quick-sp2d-nomor', row.no_sp2d || '');
-                    setInputValue('quick-sp2d-tanggal', formatDateForInput(row.tgl_sp2d) || getLocalTodayDate());
-                    const netto = nilaiNettoSp2d(row);
-                    setInputValue('quick-sp2d-nilai', nilaiSp2dTerisi || netto);
-                    document.getElementById('quick-sp2d-nilai').dataset.otomatis = !nilaiSp2dTerisi && netto ? '1' : '0';
-                    const hint = document.getElementById('quick-sp2d-info');
-                    if (hint) hint.textContent = netto
-                        ? `Tagihan dikurangi PPN dan PPh menghasilkan ${netto}. Sesuaikan dengan dokumen bila perlu.`
-                        : 'Netto belum bisa dihitung. Isi sesuai dokumen atau lengkapi tagihan dan pajak lewat Ubah.';
-                }
+                siapkanSp2dCepat(row, preserveQuickDate);
             } else {
                 quickSp2d.classList.add('hidden');
             }
@@ -2229,6 +2223,16 @@ async function saveDetailMilestones() {
         updateDetailMilestoneState();
     }
 }
+function siapkanSp2dCepat(row, pertahankanIsian = false) {
+    if (!pertahankanIsian) {
+        setInputValue('quick-sp2d-nomor', row.no_sp2d || '');
+        setInputValue('quick-sp2d-tanggal', formatDateForInput(row.tgl_sp2d) || getLocalTodayDate());
+        setInputValue('quick-sp2d-nilai', teksNilaiPositif(row.nilai_sp2d));
+        delete document.getElementById('quick-sp2d-nilai').dataset.dariEstimasi;
+    }
+    tampilkanEstimasiSp2d(row, true);
+}
+
 async function quickMarkSP2D() {
     if (!isEditorUser() || !currentDetailNoSpp || isMilestoneUpdating) return;
     if (Object.keys(getChangedDetailMilestones()).length) {
@@ -2290,7 +2294,7 @@ async function quickMarkSP2D() {
                 stage: 'sp2d',
                 date: tglSp2d,
                 is_sp2d: true,
-                sp2d_otomatis: document.getElementById('quick-sp2d-nilai')?.dataset?.otomatis === '1',
+                sp2d_otomatis: memakaiEstimasi(document.getElementById('quick-sp2d-nilai')),
                 no_sp2d: noSp2d,
                 tgl_sp2d: tglSp2d,
                 nilai_sp2d: nilaiSp2d

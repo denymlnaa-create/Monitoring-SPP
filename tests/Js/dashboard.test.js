@@ -6,12 +6,13 @@ import vm from 'node:vm';
 // Jalankan skrip halaman asli dengan DOM minimal dan respons API yang urutannya bisa diatur.
 function halaman(nama = 'dashboard') {
     const elements = {};
+    const listeners = {};
     const calls = [];
     const context = vm.createContext({
-        URLSearchParams, console, setInterval() {},
+        URLSearchParams, console, Event, setInterval() {},
         window: { location: { search: '' }, APP_AUTH: { canEdit: true }, addEventListener() {} },
         document: {
-            addEventListener() {}, querySelectorAll: () => [],
+            addEventListener(type, fn) { (listeners[type] ??= []).push(fn); }, querySelectorAll: () => [],
             getElementById: id => elements[id] || null,
         },
     });
@@ -22,6 +23,8 @@ function halaman(nama = 'dashboard') {
     context.apiFetchJson = (url, options) => new Promise((resolve, reject) => calls.push({ url, options, resolve, reject }));
     context.animateCountValue = (el, n) => { if (el) el.innerText = String(n); };
     const element = id => elements[id] = {
+        id, dataset: {}, hasAttribute: () => false, addEventListener() {}, focus() {},
+        dispatchEvent(e) { for (const fn of listeners[e.type] || []) fn({ target: this }); },
         classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {},
     };
     return { context, calls, element, run };
@@ -62,9 +65,7 @@ test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async 
     context.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
     context.Event = Event;
     context.setTimeout = () => {};
-    const bidang = (key, value = '') => Object.assign(element('input_' + key), {
-        value, id: 'input_' + key, hasAttribute: () => false, dispatchEvent(e) { if (e.type === 'change') context.perbaruiPajak(); },
-    });
+    const bidang = (key, value = '') => Object.assign(element('input_' + key), { value });
     const tarif = (key) => {
         const el = Object.assign(bidang('tarif_' + key), { options: [], appendChild(o) { this.options.push(o); } });
         Object.defineProperty(el, 'innerHTML', { set() { this.options = []; } });
@@ -76,7 +77,9 @@ test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async 
     const tarifPpn = tarif('ppn'), tarifPph = tarif('pph');
     const status = bidang('ket');
     const netto = bidang('nilai_sp2d');
-    element('sp2d-info');
+    const info = element('sp2d-info');
+    const tombol = element('hitung-netto');
+    tombol.getAttribute = () => netto.id;
     run('perbaruiPajak(false)');
     assert.equal(ppn.value, '777');
     assert.equal(pph.value, '555');
@@ -86,10 +89,19 @@ test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async 
     assert.equal(pph.value, 'Rp 150.000');
     assert.equal(netto.value, '');
     status.value = 'SP2D';
-    run('perbaruiNetto()');
+    status.dispatchEvent(new Event('change'));
+    assert.equal(netto.value, '');
+    assert.match(info.textContent, /Rp 9\.850\.000/);
+    assert.equal(tombol.hidden, false);
+    context.gunakanNetto(tombol);
     assert.equal(netto.value, 'Rp 9.850.000');
+    assert.equal(context.memakaiEstimasi(netto), true);
+    const data = { nilai_sp2d: netto.value };
+    context.pisahkanPilihanPajak(data, { ...data, ket: 'SP2D', nilai_tagihan: tag.value, ppn: ppn.value, pph: pph.value });
+    assert.equal(data.sp2d_otomatis, true);
     netto.value = '9.849.999';
-    run('siapkanNetto(true)');
+    netto.dispatchEvent(new Event('input'));
+    assert.equal(context.memakaiEstimasi(netto), false);
     element('master-add-input-pph').value = '2,25';
     const saved = run("saveMasterItem('pph')");
     assert.equal(calls[0].url, '/api/master-data/pph');
@@ -99,7 +111,7 @@ test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async 
     assert.equal(tarifPph.options.at(-1).text, '2,25%');
     assert.equal(pph.value, 'Rp 225.000');
     assert.equal(netto.value, '9.849.999');
-    run('siapkanNetto(false); perbaruiNetto()');
+    context.gunakanNetto(tombol);
     assert.equal(netto.value, 'Rp 9.775.000');
     tag.value = '22.200.000';
     tarifPpn.value = '';
@@ -109,6 +121,61 @@ test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async 
     assert.equal(ppn.value, '2.000.000');
     assert.equal(pph.value, 'Rp 454.500');
     assert.equal(denda.value, '600');
+    assert.equal(netto.value, 'Rp 9.775.000');
+    assert.match(info.textContent, /Rp 19\.745\.500/);
+    context.siapkanNominalSp2d('Rp 9.000.000');
+    assert.equal(netto.value, 'Rp 9.000.000');
+    assert.equal(context.memakaiEstimasi(netto), false);
+    context.siapkanNominalSp2d();
+    assert.equal(netto.value, '');
+    ppn.value = '';
+    context.perbaruiPajak();
+    assert.equal(tombol.hidden, true);
+    context.gunakanNetto(tombol);
+    assert.equal(netto.value, '');
+});
+
+test('SP2D Cepat menunggu pilihan petugas, mempertahankan nominal lama dan mengirim koreksi manual', async () => {
+    const { context, element, calls, run } = halaman();
+    const nominal = element('quick-sp2d-nilai');
+    const info = element('quick-sp2d-info');
+    const tombol = element('quick-hitung-netto');
+    tombol.getAttribute = () => nominal.id;
+    element('quick-sp2d-nomor');
+    element('quick-sp2d-tanggal');
+    let pesan;
+    context.showToast = msg => { pesan = msg; };
+    const row = { no_spp: 'A1', no_sp2d: '0009', tgl_sp2d: '2026-01-03', nilai_tagihan: '11.100.000', ppn: '1.100.000', pph: '150.000' };
+    context.row = row;
+    run("allSPPRows = [row]; currentDetailNoSpp = 'A1'; currentYear = '2026'");
+    context.siapkanSp2dCepat(row);
+    assert.equal(nominal.value, '');
+    assert.match(info.textContent, /Rp 9\.850\.000/);
+    await context.quickMarkSP2D();
+    assert.match(pesan, /Nilai SP2D wajib/);
+    assert.equal(calls.length, 0);
+    context.gunakanNetto(tombol);
+    assert.equal(nominal.value, 'Rp 9.850.000');
+    let pending = context.quickMarkSP2D();
+    assert.equal(JSON.parse(calls[0].options.body).sp2d_otomatis, true);
+    calls[0].resolve(null);
+    await pending;
+    nominal.value = '9.849.000';
+    nominal.dispatchEvent(new Event('input'));
+    context.siapkanSp2dCepat(row, true);
+    assert.equal(nominal.value, '9.849.000');
+    pending = context.quickMarkSP2D();
+    const sent = JSON.parse(calls[1].options.body);
+    assert.equal(sent.sp2d_otomatis, false);
+    assert.equal(sent.nilai_sp2d, '9.849.000');
+    calls[1].resolve(null);
+    await pending;
+    context.siapkanSp2dCepat({ ...row, nilai_sp2d: '9.800.000' });
+    assert.equal(nominal.value, '9.800.000');
+    context.siapkanSp2dCepat({ ...row, pph: '' });
+    assert.equal(nominal.value, '');
+    assert.equal(tombol.hidden, true);
+    assert.equal(tombol.dataset.nominal, '');
 });
 
 test('Jenis kontrak dapat dicari, ditambah dari hasil parsial, dan otomatis dipilih', async () => {

@@ -461,13 +461,10 @@
                     </div>
 
                     <div class="mt-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
-                            <label for="input_nilai_sp2d" class="font-semibold text-slate-700">Nilai SP2D (netto)</label>
-                            <button id="hitung-netto" type="button" hidden onclick="gunakanNetto()" class="font-semibold text-[#0e5935] hover:underline">Gunakan hasil hitung</button>
-                        </div>
-                        <input type="text" id="input_nilai_sp2d" name="nilai_sp2d" data-terbilang placeholder="Rp 0"
+                        <label for="input_nilai_sp2d" class="block mb-1 font-semibold text-slate-700">Nilai SP2D (netto)</label>
+                        <input type="text" id="input_nilai_sp2d" name="nilai_sp2d" data-terbilang placeholder="Isi sesuai dokumen SP2D"
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none font-semibold">
-                        <p id="sp2d-info" class="text-[11px] text-slate-500 mt-1" aria-live="polite"></p>
+                        @include('partials.estimasi-sp2d', ['prefix' => '', 'target' => 'input_nilai_sp2d'])
                     </div>
                 </div>
 

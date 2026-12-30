@@ -258,11 +258,11 @@
                         <input type="date" id="quick-sp2d-tanggal" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935]">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-semibold text-slate-600 mb-1">Nilai SP2D (Netto)</label>
-                        <input type="text" id="quick-sp2d-nilai" data-terbilang placeholder="Rp 0" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] font-semibold">
+                        <label for="quick-sp2d-nilai" class="block text-[10px] font-semibold text-slate-600 mb-1">Nilai SP2D (netto)</label>
+                        <input type="text" id="quick-sp2d-nilai" data-terbilang placeholder="Isi sesuai dokumen" class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] font-semibold">
                     </div>
                 </div>
-                <p id="quick-sp2d-info" class="text-[11px] text-slate-600"></p>
+                @include('partials.estimasi-sp2d', ['prefix' => 'quick-', 'target' => 'quick-sp2d-nilai'])
                 <div class="flex justify-end">
                     <button type="button" id="btn-quick-sp2d" onclick="quickMarkSP2D()" class="px-3.5 py-1.5 bg-[#0e5935] hover:bg-[#0b4d2c] text-white font-bold rounded-lg text-[11px] transition flex items-center space-x-1.5 shadow-2xs">
                         <i class="fa-solid fa-circle-check text-xs"></i>
