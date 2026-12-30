@@ -100,6 +100,74 @@ class ValidasiBerkasTest extends TestCase
         $this->assertSame('439', $rows['U1']['nilai_sp2d']);
     }
 
+    public function test_nomor_dipakai_ulang_selepas_tab_kosong_tidak_mewarisi_catatan_atau_tarif(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $sama = $this->payload('S05', ['ppn' => '0', 'pph' => '10']);
+        $this->postJson('/api/spp', $sama + [
+            'catatan' => 'Catatan pertama', 'pajak' => ['ppn' => '0', 'pph' => '2'],
+        ])->assertCreated();
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('data.0._pajak.pph', '2');
+
+        $rows = [];
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('total', 0);
+        // Tambah secara eksplisit berarti berkas baru, sekalipun PT, kontrak dan nominal sama.
+        $this->postJson('/api/spp', $sama)->assertCreated();
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('data.0._catatan', null)->assertJsonMissingPath('data.0._pajak');
+        $this->assertDatabaseHas('spp_records', ['no_spp_key' => 's05', 'pengaturan_pajak' => null]);
+        $arsip = \App\Models\ActivityLog::where('action', 'sheet_delete')->sole();
+        $this->assertSame('Catatan pertama', $arsip->old_values['catatan']);
+        $this->assertSame('2%', $arsip->old_values['tarif_pph']);
+        $this->assertSame('0%', $arsip->old_values['tarif_ppn']);
+    }
+
+    public function test_penggantian_baris_langsung_di_sheet_memisahkan_catatan_dan_tarif(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $this->postJson('/api/spp', $this->payload('S05', [
+            'nama_supplier' => 'PT ALFA', 'catatan' => 'Khusus ALFA',
+            'ppn' => '0', 'pph' => '10', 'pajak' => ['ppn' => '0', 'pph' => '2'],
+        ]))->assertCreated();
+        $asli = $rows;
+        $rows = [];
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('total', 0);
+        $rows = $asli;
+        $rows['S05']['nama_supplier'] = 'PT. Alfa';
+        $rows['S05']['nomor_kontrak'] = 'k- 1';
+        $rows['S05']['uraian'] = 'Uraian diperbaiki';
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('data.0._catatan', 'Khusus ALFA')->assertJsonPath('data.0._pajak.pph', '2');
+
+        // Nomor, nominal dan posisi baris sama, tetapi berkasnya sudah lain.
+        $rows['S05']['nama_supplier'] = 'PT BETA';
+        $rows['S05']['nomor_kontrak'] = 'K-2';
+        $this->getJson('/api/spp?year=2026')->assertOk()->assertJsonPath('data.0.nama_supplier', 'PT BETA')
+            ->assertJsonPath('data.0._catatan', null)->assertJsonMissingPath('data.0._pajak');
+        $this->getJson('/api/spp?year=2026')->assertOk()->assertJsonPath('data.0._catatan', null);
+        $this->assertSame('Khusus ALFA', \App\Models\ActivityLog::where('action', 'sheet_delete')->sole()->old_values['catatan']);
+    }
+
+    public function test_koreksi_lewat_ubah_tidak_memisahkan_catatan_dan_tarif_milik_berkas_yang_sama(): void
+    {
+        $rows = [];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $this->postJson('/api/spp', $this->payload('S05', [
+            'catatan' => 'Cek dokumen', 'ppn' => '0', 'pph' => '10', 'pajak' => ['ppn' => '0', 'pph' => '2'],
+        ]))->assertCreated();
+        $this->putJson('/api/spp/S05', $this->versiSpp('S05') + [
+            'nama_supplier' => 'PT BETA', 'nomor_kontrak' => 'K-2',
+        ])->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('data.0._catatan', 'Cek dokumen')->assertJsonPath('data.0._pajak.pph', '2');
+        $this->assertDatabaseMissing('activity_logs', ['action' => 'sheet_delete']);
+    }
+
     public function test_perubahan_tarif_tanpa_perubahan_nominal_juga_mengganti_versi(): void
     {
         $rows = ['T1' => $this->row('T1', ['ppn' => '0', 'pph' => '0'])];

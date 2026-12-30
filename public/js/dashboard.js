@@ -132,8 +132,8 @@ window.onPageReady = async () => {
     window.addEventListener('beforeunload', (e) => {
         const sppModal = document.getElementById('modal-tambah-spp');
         if (!sppModal || sppModal.classList.contains('hidden')) return;
-        saveSppDraftNow();
-        if (isSppEditMode() && isSppFormDirty()) {
+        if (!sppSavePending) saveSppDraftNow();
+        if (sppSavePending || (isSppEditMode() && isSppFormDirty())) {
             e.preventDefault();
             e.returnValue = '';
         }
@@ -204,6 +204,7 @@ async function loadDashboardData(year, { silent = false, quiet = false } = {}) {
             syncLoaded(result);
             lastDashboardLoadAt = Date.now();
             allSPPRows = result.data || [];
+            tampilkanInfoKontrak();
             setJenisKontrakAvailable(result.has_jenis_kontrak === true);
             const m = result.metrics;
 
@@ -1044,7 +1045,7 @@ function fallbackCopy(text) {
 }
 
 function openModalTambahSPP() {
-    if (!isEditorUser()) return;
+    if (sppSavePending || !isEditorUser()) return;
     const modal = document.getElementById('modal-tambah-spp');
     if (!modal) return;
     catatVersiSpp(modal, null);
@@ -1072,12 +1073,13 @@ function openModalTambahSPP() {
     sppFormBaseline = form ? collectSppFormValues(form) : null;
     restoreSppDraft(form);
     tampilkanNomorDipakai();
+    tampilkanInfoKontrak();
     openSmoothModal(modal);
     setFigmaTab(1);
 }
 
 function openModalEditSPP(noSpp) {
-    if (!isEditorUser()) return;
+    if (sppSavePending || !isEditorUser()) return;
     const modal = document.getElementById('modal-tambah-spp');
     if (!modal) return;
 
@@ -1148,6 +1150,7 @@ function openModalEditSPP(noSpp) {
     // Simpan isi awal: saat disimpan hanya kolom yang benar-benar diubah yang dikirim
     editInitialValues = collectSppFormValues(form);
     tampilkanNomorDipakai();
+    tampilkanInfoKontrak();
     sppFormBaseline = editInitialValues;
     showSppDraftNotice(false);
 
@@ -1253,6 +1256,7 @@ function formatDateForInput(dateStr) {
 // ===== Pengaman form Tambah/Ubah SPP: tidak gampang tertutup & isian tidak hilang =====
 let sppFormBaseline = null;
 let sppDraftTimer = null;
+let sppSavePending = false;
 
 function sppDraftKey() {
     const user = (window.APP_AUTH && (window.APP_AUTH.username || window.APP_AUTH.id)) || 'anon';
@@ -1264,10 +1268,10 @@ function isSppEditMode() {
     return !!(hidden && hidden.value);
 }
 
-function isSppFormDirty() {
+function isSppFormDirty(values = null) {
     const form = document.getElementById('form-figma-spp');
     if (!form || !sppFormBaseline) return false;
-    const now = collectSppFormValues(form);
+    const now = values ?? collectSppFormValues(form);
     const keys = new Set([...Object.keys(now), ...Object.keys(sppFormBaseline)]);
     for (const k of keys) {
         if (String(now[k] ?? '').trim() !== String(sppFormBaseline[k] ?? '').trim()) return true;
@@ -1275,19 +1279,23 @@ function isSppFormDirty() {
     return false;
 }
 
-function saveSppDraftNow() {
+function saveSppDraftNow(values = null) {
     clearTimeout(sppDraftTimer);
     const modal = document.getElementById('modal-tambah-spp');
     const form = document.getElementById('form-figma-spp');
-    if (!form || !modal || modal.classList.contains('hidden') || isSppEditMode()) return;
+    if (!form || !modal || !sppFormBaseline || modal.classList.contains('hidden') || isSppEditMode()) return;
     try {
-        if (isSppFormDirty()) {
-            localStorage.setItem(sppDraftKey(), JSON.stringify({
-                savedAt: Date.now(), values: collectSppFormValues(form), sheetId: activeSheetId,
+        const key = sppDraftKey();
+        values ??= collectSppFormValues(form);
+        if (isSppFormDirty(values)) {
+            const draft = JSON.stringify({
+                savedAt: Date.now(), values, sheetId: activeSheetId,
                 dariEstimasi: memakaiEstimasi(document.getElementById('input_nilai_sp2d')),
-            }));
+            });
+            localStorage.setItem(key, draft);
+            return { key, draft };
         } else {
-            localStorage.removeItem(sppDraftKey());
+            localStorage.removeItem(key);
         }
     } catch (e) {}
 }
@@ -1297,9 +1305,13 @@ function scheduleSppDraftSave() {
     sppDraftTimer = setTimeout(saveSppDraftNow, 400);
 }
 
-function clearSppDraft() {
+function clearSppDraft(submitted = null) {
     clearTimeout(sppDraftTimer);
-    try { localStorage.removeItem(sppDraftKey()); } catch (e) {}
+    try {
+        // Tab lain bisa menulis draf baru saat kita menunggu balasan simpan.
+        if (submitted && localStorage.getItem(submitted.key) !== submitted.draft) return;
+        localStorage.removeItem(submitted?.key ?? sppDraftKey());
+    } catch (e) {}
 }
 
 function showSppDraftNotice(show, savedAt = null) {
@@ -1348,6 +1360,7 @@ function restoreSppDraft(form) {
 
 // Tombol "Kosongkan form" pada pemberitahuan draf
 function discardSppDraft() {
+    if (sppSavePending) return;
     if (!confirm('Hapus isian yang dipulihkan dan mulai dari form kosong?')) return;
     clearSppDraft();
     const form = document.getElementById('form-figma-spp');
@@ -1362,12 +1375,17 @@ function discardSppDraft() {
     }
     clearSppFieldErrors();
     tampilkanNomorDipakai();
+    tampilkanInfoKontrak();
     showSppDraftNotice(false);
     setFigmaTab(1);
 }
 
 // Dipanggil oleh tombol X, Batal, dan Esc. Klik di luar form tidak menutup form.
 function requestCloseModalTambahSPP() {
+    if (sppSavePending) {
+        showToast('Tunggu sampai penyimpanan SPP selesai.', 'info');
+        return;
+    }
     const modal = document.getElementById('modal-tambah-spp');
     if (!modal || modal.classList.contains('hidden')) return;
     if (isSppFormDirty()) {
@@ -1479,6 +1497,7 @@ function getLocalTodayDate() {
 // menampilkan angka tahun sebelumnya.
 function resetDashboardNumbers() {
     allSPPRows = [];
+    tampilkanInfoKontrak();
     setJenisKontrakAvailable(false);
     renderDobelAlert([]);
     document.getElementById('table-pagination')?.classList.add('hidden');
@@ -1735,6 +1754,55 @@ function collectSppRuleErrors(values, changedKeys) {
     return errors;
 }
 
+// Satu kontrak bisa punya beberapa termin. Informasi ini tidak ikut memblokir Simpan.
+function tampilkanInfoKontrak() {
+    const info = document.getElementById('info-kontrak-dipakai');
+    if (!info) return;
+    // Sama dengan SppKey::normalKontrak(). Tanda hubung dan nol di depan tetap bermakna.
+    const normal = value => String(value ?? '').replace(/\s+/g, '').toUpperCase();
+    const nomor = normal(document.getElementById('input_nomor_kontrak')?.value);
+    const sendiri = findRowByKey(document.getElementById('edit_original_no_spp')?.value);
+    const cocok = !nomor || nomor === '-' ? [] :
+        allSPPRows.filter(row => row !== sendiri && normal(row.nomor_kontrak) === nomor);
+    info.hidden = !cocok.length;
+    if (info.hidden) {
+        info.textContent = '';
+        return;
+    }
+
+    // Cocokkan juga nama resmi dari rekap agar variasi seperti PT. MAJU dan MAJU dikenali.
+    const nama = value => masterSearchText(value).replace(/^pt | pt$/g, '');
+    const dipilih = nama(document.getElementById('input_nama_supplier')?.value);
+    const resmi = dipilih && allSPPRows.find(row => row._nama_pt && nama(row.nama_supplier) === dipilih)?._nama_pt;
+    const pilihan = nama(resmi) || dipilih;
+    const berbeda = pilihan && cocok.find(row =>
+        nama(row.nama_supplier) && nama(row._nama_pt || row.nama_supplier) !== pilihan);
+    const kosong = cocok.find(row => !nama(row.nama_supplier));
+    let warna = 'bg-slate-100 text-slate-700';
+    let pesan;
+    if (berbeda) {
+        warna = 'bg-amber-50 text-amber-800';
+        pesan = `Penyedia berbeda. Nomor ini juga dipakai oleh ${berbeda.nama_supplier} di baris ${berbeda._row_index}. Jika sudah benar, Anda tetap bisa menyimpan.`;
+    } else if (kosong) {
+        pesan = `Nomor ini sudah dipakai di baris ${kosong._row_index}. Nama penyedia di baris itu masih kosong.`;
+    } else if (!pilihan) {
+        pesan = `Nomor ini sudah dipakai pada ${cocok.length} berkas. Pilih penyedia untuk membandingkan.`;
+    } else {
+        warna = 'bg-emerald-50 text-emerald-800';
+        const baris = cocok.length <= 3 ? ` (baris ${daftarBaris(cocok.map(row => row._row_index))})` : '';
+        pesan = `Ada ${cocok.length} berkas dengan nomor dan penyedia yang sama${baris}. Jika ini termin lain, silakan simpan.`;
+    }
+    info.className = `mt-1.5 rounded-lg px-2.5 py-2 text-[11px] font-medium leading-relaxed break-words ${warna}`;
+    if (info.textContent !== pesan) info.textContent = pesan;
+}
+
+document.addEventListener('input', e => {
+    if (e.target.id === 'input_nomor_kontrak') tampilkanInfoKontrak();
+});
+document.addEventListener('change', e => {
+    if (e.target.id === 'input_nama_supplier') tampilkanInfoKontrak();
+});
+
 // ===== Nomor berkas yang sudah dipakai: diperingatkan saat diketik, tidak bisa disimpan =====
 const SPP_NOMOR_BERKAS = { no_spp: 'NO SPP', no_bap: 'No BAP', no_bast: 'No BAST', no_bapp: 'No BAPP' };
 
@@ -1881,8 +1949,15 @@ function validateFigmaSppForm() {
 // Submit Form ke Google Sheets (Tambah & Ubah)
 async function handleFigmaSubmit(e) {
     e.preventDefault();
+    if (sppSavePending) return;
     if (!isEditorUser()) {
         showToast("Akun Read Only tidak dapat mengubah data.", "error");
+        return;
+    }
+
+    const form = document.getElementById('form-figma-spp');
+    if (form.querySelector('[id^="master-add-save-"]:disabled')) {
+        showToast('Tunggu sampai pilihan baru selesai ditambahkan.', 'info');
         return;
     }
 
@@ -1914,7 +1989,6 @@ async function handleFigmaSubmit(e) {
     const editOriginalNoSpp = (document.getElementById('edit_original_no_spp')?.value || '').trim();
     const isEditMode = Boolean(editOriginalNoSpp);
 
-    const form = document.getElementById('form-figma-spp');
     if (!isEditMode && !document.getElementById('input_sisa_kontrak').value) {
         hitungSisaFigma();
     }
@@ -1939,8 +2013,14 @@ async function handleFigmaSubmit(e) {
         pisahkanPilihanPajak(data, values);
     }
 
+    const submitted = isEditMode ? null : saveSppDraftNow(values);
+    const modal = document.getElementById('modal-tambah-spp');
+    const card = modal.querySelector('.modal-card');
     const submitBtn = document.getElementById('figma-btn-submit');
     const origSubmitText = submitBtn ? submitBtn.innerText : '';
+    sppSavePending = true;
+    card.inert = true;
+    modal.ariaBusy = 'true';
     if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.innerText = 'Menyimpan...';
@@ -1976,7 +2056,7 @@ async function handleFigmaSubmit(e) {
         }
         if (result.success) {
             showToast(result.message || (isEditMode ? "Berkas SPP berhasil diperbarui!" : "Berkas SPP berhasil disimpan!"), "success");
-            if (!isEditMode) clearSppDraft();
+            if (submitted) clearSppDraft(submitted);
             sppFormBaseline = null;
             form.reset();
             clearSppFieldErrors();
@@ -1990,6 +2070,9 @@ async function handleFigmaSubmit(e) {
     } catch (err) {
         showToast("Terjadi kesalahan: " + err.message, "error");
     } finally {
+        sppSavePending = false;
+        card.inert = false;
+        modal.ariaBusy = 'false';
         if (submitBtn) {
             submitBtn.disabled = false;
             submitBtn.innerText = origSubmitText || (isEditMode ? 'Perbarui SPP' : 'Simpan SPP');

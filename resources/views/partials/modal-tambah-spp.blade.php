@@ -78,12 +78,13 @@
                         </div>
                         @include('partials.master-tambah', ['type' => 'supplier', 'label' => 'PT / supplier', 'placeholder' => 'Contoh: PT MAJU JAYA'])
                     </div>
-                    <div>
-                        <label class="block font-semibold text-slate-700 mb-1">
+                    <div class="min-w-0">
+                        <label for="input_nomor_kontrak" class="block font-semibold text-slate-700 mb-1">
                             Nomor kontrak <span class="text-rose-600 font-extrabold">*</span>
                         </label>
-                        <input type="text" id="input_nomor_kontrak" name="nomor_kontrak" required placeholder="Contoh: EP-01HJF..."
+                        <input type="text" id="input_nomor_kontrak" name="nomor_kontrak" required aria-describedby="info-kontrak-dipakai" placeholder="Contoh: EP-01HJF..."
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] transition">
+                        <p id="info-kontrak-dipakai" role="status" aria-atomic="true" hidden></p>
                     </div>
                 </div>
 

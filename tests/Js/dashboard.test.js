@@ -293,6 +293,159 @@ test('Ubah dan hapus juga mengirim versi untuk kunci unik maupun nomor baris', a
     await pending;
 });
 
+test('Nomor kontrak berulang memberi informasi saat mengetik dan mengganti PT tanpa memblokir Simpan', () => {
+    const { context, element, run } = halaman();
+    const info = element('info-kontrak-dipakai');
+    const kontrak = element('input_nomor_kontrak');
+    const pt = element('input_nama_supplier');
+    element('input_no_spp').value = '003T';
+    element('nomor-dipakai-no_spp');
+    context.collectSppFormValues = () => ({ no_spp: '003T', nomor_kontrak: kontrak.value, nama_supplier: pt.value });
+    run(`allSPPRows = [
+        { _row_index: 8, no_spp: '001T', nomor_kontrak: 'K-001', nama_supplier: 'PT. MAJU' },
+        { _row_index: 12, no_spp: '002T', nomor_kontrak: 'k-001', nama_supplier: 'MAJU', _nama_pt: 'PT MAJU' },
+        { _row_index: 13, nomor_kontrak: '-', nama_supplier: 'PT LAIN' }
+    ]`);
+    kontrak.value = ' k - 001 ';
+    kontrak.dispatchEvent(new Event('input'));
+    assert.equal(info.hidden, false);
+    assert.match(info.textContent, /2 berkas.*Pilih penyedia/);
+
+    context.pilihMaster('supplier', 'PT Maju');
+    assert.match(info.textContent, /2 berkas.*baris 8 dan 12.*termin/);
+    assert.equal(context.validateFigmaSppForm(), true);
+    run("allSPPRows.push({ nomor_kontrak: 'K-099', nama_supplier: 'PT MAJU (CABANG)', _nama_pt: 'PT MAJU' })");
+    context.pilihMaster('supplier', 'PT MAJU (CABANG)');
+    assert.match(info.textContent, /2 berkas.*termin/);
+    context.pilihMaster('supplier', 'CV MAJU');
+    assert.match(info.textContent, /Penyedia berbeda.*PT\. MAJU.*baris 8/);
+    assert.equal(context.validateFigmaSppForm(), true);
+    assert.equal(kontrak.value, ' k - 001 ');
+
+    for (const value of ['K-01', 'K001', 'K-002', '-', '']) {
+        kontrak.value = value;
+        kontrak.dispatchEvent(new Event('input'));
+        assert.equal(info.hidden, true);
+        assert.equal(info.textContent, '');
+    }
+});
+
+test('Ubah mengabaikan baris sendiri dan mendahulukan peringatan PT berbeda di antara beberapa termin', () => {
+    const { context, element, run } = halaman();
+    const info = element('info-kontrak-dipakai');
+    const edit = element('edit_original_no_spp');
+    element('input_nomor_kontrak').value = 'K-1';
+    element('input_nama_supplier').value = 'PT MAJU';
+    run(`allSPPRows = [{ _row_index: 5, _sidik: 'abc', nomor_kontrak: 'K-1', nama_supplier: 'PT MAJU' }]`);
+    edit.value = '#baris:5:abc';
+    context.tampilkanInfoKontrak();
+    assert.equal(info.hidden, true);
+    run(`allSPPRows.push(
+        { _row_index: 6, no_spp: 'T6', nomor_kontrak: 'K-1', nama_supplier: 'PT MAJU' },
+        { _row_index: 7, no_spp: 'T7', nomor_kontrak: 'K-1', nama_supplier: 'PT MAJU JAYA' }
+    )`);
+    context.tampilkanInfoKontrak();
+    assert.match(info.textContent, /Penyedia berbeda.*PT MAJU JAYA.*baris 7/);
+    edit.value = 'T7';
+    context.tampilkanInfoKontrak();
+    assert.match(info.textContent, /2 berkas.*baris 5 dan 6/);
+    run("allSPPRows[0].nama_supplier = ''");
+    context.tampilkanInfoKontrak();
+    assert.match(info.textContent, /baris 5.*kosong/);
+});
+
+function formSppUntukDisimpan(edit = false) {
+    const { context, element, calls, run } = halaman();
+    const modal = element('modal-tambah-spp');
+    const card = element('card');
+    modal.querySelector = selector => selector === '.modal-card' ? card : null;
+    const form = element('form-figma-spp');
+    const tombol = element('figma-btn-submit');
+    const nomor = element('input_no_spp');
+    nomor.value = 'XX001';
+    element('input_sisa_kontrak').value = '0';
+    element('edit_original_no_spp').value = edit ? 'XX001' : '';
+    if (edit) context.catatVersiSpp(modal, { _versi: 'awal' });
+    run("currentYear = '2026'; activeSheetId = 0; sppFormBaseline = {}");
+    const storage = new Map();
+    context.localStorage = {
+        setItem: (key, value) => storage.set(key, value),
+        getItem: key => storage.get(key) ?? null,
+        removeItem: key => storage.delete(key),
+    };
+    context.showToast = context.loadDashboardData = context.clearTimeout = () => {};
+    context.confirm = context.validateFigmaSppForm = () => true;
+    context.collectSppFormValues = () => ({ no_spp: nomor.value, uraian: 'Termin 1' });
+    context.closeSmoothModal = () => { modal.closed = true; };
+    form.reset = () => { nomor.value = ''; };
+    const submit = () => context.handleFigmaSubmit({ preventDefault() {} });
+    return { context, calls, submit, modal, card, tombol, nomor, storage, key: context.sppDraftKey() };
+}
+
+test('Simpan lambat mengunci form, mencegah kirim ganda dan mempertahankan draf jika koneksi gagal', async () => {
+    const { context, calls, submit, modal, card, tombol, nomor, storage, key } = formSppUntukDisimpan();
+    const pending = submit();
+    assert.equal(card.inert, true);
+    assert.equal(tombol.disabled, true);
+    assert.equal(JSON.parse(storage.get(key)).values.no_spp, 'XX001');
+    context.requestCloseModalTambahSPP();
+    context.openModalTambahSPP();
+    context.discardSppDraft();
+    await submit();
+    assert.equal(calls.length, 1);
+    assert.ok(!modal.closed);
+    calls[0].reject(new Error('Koneksi terputus'));
+    await pending;
+    assert.equal(card.inert, false);
+    assert.equal(tombol.disabled, false);
+    assert.equal(nomor.value, 'XX001');
+    assert.equal(JSON.parse(storage.get(key)).values.no_spp, 'XX001');
+
+    const ulang = submit();
+    calls[1].resolve({ success: true });
+    await ulang;
+    assert.ok(modal.closed);
+    assert.equal(storage.has(key), false);
+    assert.equal(nomor.value, '');
+});
+
+test('Batal konfirmasi membuka kembali form, respons simpan berikutnya tidak menghapus draf tab lain', async () => {
+    const { context, calls, submit, card, nomor, storage, key } = formSppUntukDisimpan();
+    context.confirm = () => false;
+    const batal = submit();
+    calls[0].resolve({ success: false, perlu_konfirmasi: true });
+    await batal;
+    assert.equal(card.inert, false);
+    assert.equal(nomor.value, 'XX001');
+    assert.ok(storage.has(key));
+
+    context.confirm = () => true;
+    const ulang = submit();
+    calls[1].resolve({ success: false, perlu_konfirmasi: true });
+    await new Promise(setImmediate);
+    assert.equal(card.inert, true);
+    assert.equal(JSON.parse(calls[2].options.body).abaikan_peringatan, true);
+    const drafLain = JSON.stringify({ values: { no_spp: 'XX002' } });
+    storage.set(key, drafLain);
+    calls[2].resolve({ success: true });
+    await ulang;
+    assert.equal(storage.get(key), drafLain);
+    assert.equal(card.inert, false);
+});
+
+test('Ubah SPP juga dikunci dan tidak menimpa draf Tambah SPP', async () => {
+    const { calls, submit, card, nomor, storage, key } = formSppUntukDisimpan(true);
+    storage.set(key, 'draf tambah');
+    const pending = submit();
+    assert.equal(card.inert, true);
+    assert.equal(calls[0].options.method, 'PUT');
+    calls[0].resolve({ success: false, message: 'Gagal menyimpan' });
+    await pending;
+    assert.equal(card.inert, false);
+    assert.equal(nomor.value, 'XX001');
+    assert.equal(storage.get(key), 'draf tambah');
+});
+
 test('Jenis SPP dan sumber dana bisa dicari, ditambah, dikosongkan, dan dipulihkan tanpa duplikasi', async () => {
     const { context, calls, element, run } = halaman();
     context.setTimeout = () => {};

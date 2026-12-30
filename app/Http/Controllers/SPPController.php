@@ -793,7 +793,7 @@ class SPPController extends Controller
             if (trim((string) ($data['tgl_masuk_berkas'] ?? '')) === '') {
                 $data['tgl_masuk_berkas'] = now('Asia/Jakarta')->toDateString();
             }
-            $this->sheetsService->addRow($year, $data);
+            $this->syncService->writeWithNewKey($year, $noSpp, fn () => $this->sheetsService->addRow($year, $data));
             if ($request->filled('catatan')) {
                 $this->saveCatatan($year, $noSpp, $request->input('catatan'));
             }
@@ -874,12 +874,17 @@ class SPPController extends Controller
                 return SppRules::response($errors);
             }
 
-            $this->sheetsService->updateRowByNoSpp($year, $no_spp, $data, $berkas['baris'], $berkas['sidik']);
+            $keyChanged = SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp);
+            $write = fn () => $this->sheetsService->updateRowByNoSpp($year, $no_spp, $data, $berkas['baris'], $berkas['sidik']);
+            if ($keyChanged) {
+                $this->syncService->writeWithNewKey($year, $newNoSpp, $write);
+            } else {
+                $write();
+            }
 
             // Kunci berkas berubah lewat web (NO SPP diganti / baru diisi): catatan ikut pindah.
             // Berkas dobel tidak: catatannya tetap milik baris kembaran yang masih memakai nomor lama.
-            if ($existingCatatan && !$berkas['dobel'] && SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp)) {
-                SppCatatan::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf($newNoSpp))->delete();
+            if ($existingCatatan && !$berkas['dobel'] && $keyChanged) {
                 $existingCatatan->update(['no_spp' => mb_substr($newNoSpp, 0, 191), 'no_spp_key' => SppRecord::keyOf($newNoSpp)]);
             }
             if ($request->has('catatan')) {

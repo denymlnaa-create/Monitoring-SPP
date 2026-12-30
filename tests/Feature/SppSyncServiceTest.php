@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\ActivityLog;
+use App\Models\SppCatatan;
 use App\Models\SppRecord;
 use App\Models\Supplier;
 use App\Models\User;
@@ -109,6 +110,65 @@ class SppSyncServiceTest extends TestCase
 
         $this->assertSame(1, SppRecord::count());
         $this->assertSame(0, ActivityLog::where('action', 'sheet_delete')->count());
+    }
+
+    public function test_gagal_tulis_nomor_daur_ulang_tidak_menghilangkan_data_lama(): void
+    {
+        $sync = $this->sync();
+        $row = $this->row('S05', ['nomor_kontrak' => 'K-1', 'nilai_tagihan' => '500', 'ppn' => '0', 'pph' => '10']);
+        $sync->syncYear('2026', [$row]);
+        SppRecord::sole()->update(['pengaturan_pajak' => ['pph' => '2']]);
+        SppCatatan::create(['tahun' => '2026', 'no_spp' => 'S05', 'no_spp_key' => 's05', 'catatan' => 'Pertama']);
+        $sync->syncYear('2026', []);
+
+        try {
+            $sync->writeWithNewKey('2026', 'S05', function () {
+                throw new \RuntimeException('Google Sheets sedang offline');
+            });
+            $this->fail('Penulisan seharusnya gagal');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Google Sheets sedang offline', $e->getMessage());
+        }
+        $this->assertSame('Pertama', SppCatatan::findFor('2026', 'S05')?->catatan);
+        $this->assertSame(['pph' => '2'], SppRecord::sole()->pengaturan_pajak);
+        $this->assertDatabaseMissing('activity_logs', ['action' => 'sheet_delete']);
+    }
+
+    public function test_arsip_gagal_menghentikan_pemakaian_ulang_sebelum_menulis_ke_sheet(): void
+    {
+        $this->sync()->syncYear('2026', [$this->row('S05')]);
+        SppCatatan::create(['tahun' => '2026', 'no_spp' => 'S05', 'no_spp_key' => 's05', 'catatan' => 'Pertama']);
+        $this->mock(\App\Services\ActivityLogger::class)->shouldReceive('log')->once()->andReturn(false);
+        try {
+            $this->sync()->writeWithNewKey('2026', 'S05', fn () => $this->fail('Sheet tidak boleh ditulis'));
+            $this->fail('Pengarsipan seharusnya gagal');
+        } catch (\App\Exceptions\SheetsUserException $e) {
+            $this->assertStringContainsString('diarsipkan', $e->getMessage());
+        }
+        $this->assertSame('Pertama', SppCatatan::findFor('2026', 'S05')?->catatan);
+        $this->assertSame(1, SppRecord::count());
+    }
+
+    public function test_bap_sama_di_kontrak_lain_tidak_memindahkan_catatan_ke_nomor_baru(): void
+    {
+        $sync = $this->sync();
+        $sync->syncYear('2026', [$this->row('', ['nomor_kontrak' => 'K-1', 'no_bap' => '01'])]);
+        SppCatatan::create(['tahun' => '2026', 'no_spp' => 'BAP: 01', 'no_spp_key' => 'bap: 01', 'catatan' => 'Kontrak 1']);
+        $sync->syncYear('2026', [$this->row('S05', ['nomor_kontrak' => 'K-2', 'no_bap' => '01'])]);
+        $this->assertNull(SppCatatan::findFor('2026', 'S05'));
+        $this->assertSame('Kontrak 1', ActivityLog::where('action', 'sheet_delete')->sole()->old_values['catatan']);
+    }
+
+    public function test_bap_berbeda_dengan_bast_bersama_memisahkan_catatan_antar_termin(): void
+    {
+        $sync = $this->sync();
+        $satu = $this->row('S05', ['nomor_kontrak' => 'K-1', 'no_bap' => '01', 'no_bast' => 'Bersama']);
+        $sync->syncYear('2026', [$satu]);
+        SppCatatan::create(['tahun' => '2026', 'no_spp' => 'S05', 'no_spp_key' => 's05', 'catatan' => 'Termin satu']);
+        $dua = ['no_bap' => '02'] + $satu;
+        $sync->syncYear('2026', [$dua]);
+        $this->assertNull(SppCatatan::findFor('2026', 'S05'));
+        $this->assertSame('Termin satu', ActivityLog::where('action', 'sheet_delete')->sole()->old_values['catatan']);
     }
 
     public function test_perubahan_dari_web_dicatat_dan_tidak_dobel_saat_sinkron(): void

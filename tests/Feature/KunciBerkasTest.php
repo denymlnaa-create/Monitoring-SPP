@@ -315,6 +315,28 @@ class KunciBerkasTest extends TestCase
         $this->assertSame('K-A', SppRecord::where('tahun', '2026')->sole()->nomor_kontrak);
     }
 
+    public function test_nomor_dobel_bertukar_posisi_lalu_pemilik_catatan_dihapus(): void
+    {
+        $rows = [$this->row(['no_spp' => '1747', 'nomor_kontrak' => 'K-A'])];
+        $this->fakeSheets($rows);
+        $editor = $this->editor();
+        $this->actingAs($editor)->putJson('/api/spp/1747', $this->versiSpp('1747') + [
+            'catatan' => 'Hanya untuk K-A', 'ppn' => '0', 'pph' => '10',
+            'pajak' => ['ppn' => '0', 'pph' => '2'],
+        ])->assertOk();
+
+        array_unshift($rows, ['nomor_kontrak' => 'K-B'] + $rows[0]);
+        $t = $this->target($editor, 1);
+        $this->assertSame('Hanya untuk K-A', SppCatatan::findFor('2026', '1747')?->catatan);
+        $this->assertSame('K-A', SppRecord::sole()->nomor_kontrak);
+
+        $this->deleteJson("/api/spp/baris-3?year=2026&baris={$t['baris']}&sidik={$t['sidik']}&versi={$t['versi']}")->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonPath('data.0.nomor_kontrak', 'K-B')
+            ->assertJsonPath('data.0._catatan', null)->assertJsonMissingPath('data.0._pajak');
+        $this->assertSame('Hanya untuk K-A', ActivityLog::where('action', 'sheet_delete')->sole()->old_values['catatan']);
+    }
+
     public function test_tarif_hanya_ikut_ke_nomor_yang_dikoreksi(): void
     {
         $rows = [$this->row(['no_spp' => '1747']), $this->row(['no_spp' => '1747'])];
@@ -391,6 +413,23 @@ class KunciBerkasTest extends TestCase
         $this->actingAs($editor)->postJson('/api/spp', $this->payload(['no_spp' => '1921', 'abaikan_peringatan' => true]))
             ->assertCreated();
         $this->assertCount(3, $rows);
+    }
+
+    public function test_nomor_kontrak_sama_tetap_bisa_disimpan_untuk_termin_dan_pt_lain(): void
+    {
+        $rows = [$this->row(['no_spp' => '001T'])];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+
+        $this->postJson('/api/spp', $this->payload([
+            'no_spp' => '002T', 'nilai_tagihan' => 'Rp 300', 'uraian' => 'Termin 2',
+        ]))->assertCreated();
+        $this->postJson('/api/spp', $this->payload([
+            'no_spp' => '003T', 'nama_supplier' => 'PT B', 'nilai_tagihan' => 'Rp 200',
+        ]))->assertCreated();
+
+        $this->assertSame(['K-1', 'K-1', 'K-1'], array_column($rows, 'nomor_kontrak'));
+        $this->assertSame(['PT A', 'PT A', 'PT B'], array_column($rows, 'nama_supplier'));
     }
 
     public function test_berkas_yang_menunggu_no_spp_tidak_bisa_ditambah_lagi(): void
