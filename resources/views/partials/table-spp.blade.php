@@ -19,17 +19,17 @@
                 </span>
             </div>
         </div>
-        <div class="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full lg:w-auto">
-            <div class="relative flex-1 sm:flex-initial sm:w-60">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full lg:w-auto">
+            <div class="relative min-w-0 sm:w-60">
                 <input type="text" id="figma-search-input" oninput="handleFigmaSearch(this.value)" placeholder="Perusahaan / nomor SPP"
                     class="text-xs px-3.5 py-1.5 pl-8 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] w-full transition">
                 <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-2.5 text-slate-400 text-xs"></i>
             </div>
 
             <!-- Laci Filter Status Dropdown -->
-            <div class="relative shrink-0" id="filter-drawer-wrapper">
+            <div class="relative shrink-0 flex justify-end" id="filter-drawer-wrapper">
                 <button type="button" id="filter-drawer-btn" onclick="toggleFilterDrawer()" aria-expanded="false"
-                    class="inline-flex items-center space-x-2 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs transition shadow-2xs active:scale-[0.98]">
+                    class="inline-flex w-full sm:w-auto justify-center items-center space-x-2 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs transition shadow-2xs active:scale-[0.98]">
                     <i class="fa-solid fa-sliders text-[11px] text-slate-400" id="filter-drawer-icon"></i>
                     <span class="text-slate-500">Status:</span>
                     <span id="filter-active-label" class="font-bold text-slate-900">Semua</span>
@@ -37,7 +37,7 @@
                 </button>
 
                 <!-- Panel Laci Menu -->
-                <div id="filter-drawer-menu" class="filter-drawer hidden absolute right-0 mt-2 w-56 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-20 origin-top-right">
+                <div id="filter-drawer-menu" class="filter-drawer hidden absolute top-full right-0 mt-2 w-full sm:w-56 bg-white rounded-2xl border border-slate-200 shadow-xl p-1.5 z-20 origin-top-right">
                     <div class="px-2.5 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
                         Filter Status Berkas
                     </div>

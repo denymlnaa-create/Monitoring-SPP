@@ -3,6 +3,7 @@ let activeFigmaTab = 1;
 let allSPPRows = [];
 let figmaFilter = 'all';
 let figmaSearchQuery = '';
+let filterPtRekap = false;
 let figmaStageFilter = null;              // 'tahap_1'..'tahap_7' | 'sp2d' | null (dari klik pipeline)
 let tableSort = { key: null, dir: 'asc' }; // urutan kolom tabel
 let tablePage = 1;
@@ -114,7 +115,9 @@ window.onYearChanged = (year) => loadDashboardData(year);
 
 window.onPageReady = async () => {
     const params = new URLSearchParams(window.location.search);
-    const initialSearch = (params.get('search') || '').trim();
+    const ptRekap = (params.get('pt') || '').trim();
+    const initialSearch = ptRekap || (params.get('search') || '').trim();
+    filterPtRekap = Boolean(ptRekap);
     const initialSpp = (params.get('spp') || '').trim();
     const initialBaris = (params.get('baris') || '').trim(); // "nomor baris:sidik" dari halaman rekap
 
@@ -131,9 +134,11 @@ window.onPageReady = async () => {
     }
     window.addEventListener('beforeunload', (e) => {
         const sppModal = document.getElementById('modal-tambah-spp');
-        if (!sppModal || sppModal.classList.contains('hidden')) return;
-        if (!sppSavePending) saveSppDraftNow();
-        if (sppSavePending || (isSppEditMode() && isSppFormDirty())) {
+        const detail = document.getElementById('modal-detail-spp');
+        const formOpen = sppModal && !sppModal.classList.contains('hidden');
+        if (formOpen && !sppSavePending) saveSppDraftNow();
+        if (sppSavePending || (formOpen && isSppEditMode() && isSppFormDirty())
+            || (detail?.classList.contains('is-open') && (isMilestoneUpdating || perubahanDetailSpp()))) {
             e.preventDefault();
             e.returnValue = '';
         }
@@ -548,6 +553,9 @@ function getFilteredSortedRows() {
         if (figmaFilter === 'belum_lengkap' && !(row._belum_lengkap || []).length) return false;
         if (figmaStageFilter && row._tahap_aktif !== figmaStageFilter) return false;
 
+        if (q && filterPtRekap) {
+            return String(row._nama_pt || row.nama_supplier || '').trim().toLowerCase() === q;
+        }
         if (q !== '') {
             const match =
                 String(row.no_spp || '').toLowerCase().includes(q) ||
@@ -981,10 +989,10 @@ function setFigmaFilter(type) {
     const drawerIcon = document.getElementById('filter-drawer-icon');
     if (drawerBtn) {
         if (type === 'all') {
-            drawerBtn.className = 'inline-flex items-center space-x-2 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs transition shadow-2xs active:scale-[0.98]';
+            drawerBtn.className = 'inline-flex w-full sm:w-auto justify-center items-center space-x-2 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs transition shadow-2xs active:scale-[0.98]';
             if (drawerIcon) drawerIcon.className = 'fa-solid fa-sliders text-[11px] text-slate-400';
         } else {
-            drawerBtn.className = 'inline-flex items-center space-x-2 px-3.5 py-1.5 bg-emerald-50/80 hover:bg-emerald-50 border border-emerald-300 text-[#0e5935] rounded-xl text-xs transition shadow-2xs active:scale-[0.98]';
+            drawerBtn.className = 'inline-flex w-full sm:w-auto justify-center items-center space-x-2 px-3.5 py-1.5 bg-emerald-50/80 hover:bg-emerald-50 border border-emerald-300 text-[#0e5935] rounded-xl text-xs transition shadow-2xs active:scale-[0.98]';
             if (drawerIcon) drawerIcon.className = 'fa-solid fa-sliders text-[11px] text-[#0e5935]';
         }
     }
@@ -1012,6 +1020,12 @@ function setFigmaFilter(type) {
 }
 
 function handleFigmaSearch(val) {
+    if (filterPtRekap) {
+        filterPtRekap = false;
+        const params = new URLSearchParams(window.location.search);
+        params.delete('pt');
+        window.history?.replaceState({}, '', `${window.location.pathname}?${params}`);
+    }
     figmaSearchQuery = val;
     tablePage = 1;
     renderFigmaTable(false);
@@ -1290,7 +1304,7 @@ function saveSppDraftNow(values = null) {
         if (isSppFormDirty(values)) {
             const draft = JSON.stringify({
                 savedAt: Date.now(), values, sheetId: activeSheetId,
-                dariEstimasi: memakaiEstimasi(document.getElementById('input_nilai_sp2d')),
+                dariEstimasi: document.getElementById('input_nilai_sp2d')?.dataset.dariEstimasi === '1',
             });
             localStorage.setItem(key, draft);
             return { key, draft };
@@ -1707,9 +1721,13 @@ function collectSppRuleErrors(values, changedKeys) {
         if (touches([k]) && get(k) !== '' && money(k) <= 0) add(k, `${SPP_KOLOM_MENYUSUL[k]} harus lebih besar dari Rp 0.`);
     });
     // Pengenal berkas: NO SPP, atau minimal salah satu No BAP / BAST / BAPP
-    if (touches(['no_spp', 'no_bap', 'no_bast', 'no_bapp'])
-        && !['no_spp', 'no_bap', 'no_bast', 'no_bapp'].some(k => get(k) !== '')) {
-        add('no_spp', 'Isi NO SPP, atau No BAP / BAST / BAPP bila NO SPP belum ada.');
+    const nomor = Object.keys(SPP_NOMOR_BERKAS);
+    if (touches(nomor)) {
+        const kunci = nomor.find(k => get(k) !== '');
+        if (!kunci) add('no_spp', 'Isi NO SPP, atau No BAP / BAST / BAPP bila NO SPP belum ada.');
+        else if (/^(?:[-–—\s]+|n\/a)$/i.test(get(kunci))) {
+            add(kunci, `Isi ${SPP_NOMOR_BERKAS[kunci]} dengan nomor sebenarnya atau kosongkan kolom ini.`);
+        }
     }
     if (touches(['unit']) && get('unit') !== '' && !/^\d+$/.test(get('unit'))) {
         add('unit', 'Jumlah unit harus berupa angka bulat, mis. 30.');
@@ -1723,7 +1741,12 @@ function collectSppRuleErrors(values, changedKeys) {
     const batasPajak = cekBatasPajak(values, changedKeys);
     if (batasPajak) add(batasPajak.field, batasPajak.message);
 
-    if (get('ket').toUpperCase() === 'SP2D' && touches(['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
+    const pencairan = ['no_sp2d', 'tgl_sp2d', 'nilai_sp2d'];
+    if (get('ket').toUpperCase() === 'DITOLAK' && touches(['ket', ...pencairan])) {
+        const terisi = pencairan.find(k => get(k) !== '');
+        if (terisi) add(terisi, 'Berkas Ditolak masih berisi data SP2D. Periksa status atau kosongkan nomor, tanggal, dan nilai SP2D.');
+    }
+    if (get('ket').toUpperCase() === 'SP2D' && touches(['ket', ...pencairan])) {
         if (!get('no_sp2d')) add('no_sp2d', 'Status SP2D wajib disertai Nomor SP2D.');
         if (!get('tgl_sp2d')) add('tgl_sp2d', 'Status SP2D wajib disertai Tanggal SP2D.');
         if (!get('nilai_sp2d') || money('nilai_sp2d') <= 0) add('nilai_sp2d', 'Status SP2D wajib disertai Nilai SP2D lebih dari Rp 0.');
@@ -1946,6 +1969,24 @@ function validateFigmaSppForm() {
     return true;
 }
 
+// Tambah, Ubah, dan SP2D Cepat memakai konfirmasi yang sama. Kirim ulang hanya sekali.
+async function kirimPembayaran(url, method, data) {
+    const kirim = body => apiFetchJson(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    const result = await kirim(data);
+    if (!result?.perlu_konfirmasi || result.success) return result;
+    const daftar = (result.peringatan || []).map(p => `• ${p}`).join('\n');
+    const tanya = method === 'POST' && url === '/api/spp' ? 'Tetap simpan sebagai berkas baru?' : 'Tetap simpan perubahan?';
+    if (!confirm(`${result.message}\n\n${daftar}\n\n${tanya}`)) {
+        showToast('Belum disimpan. Silakan periksa kembali isian.', 'info');
+        return null;
+    }
+    return kirim({ ...data, abaikan_peringatan: true });
+}
+
 // Submit Form ke Google Sheets (Tambah & Ubah)
 async function handleFigmaSubmit(e) {
     e.preventDefault();
@@ -1970,6 +2011,7 @@ async function handleFigmaSubmit(e) {
         }
     }
 
+    if (document.getElementById('input_nilai_sp2d')?.dataset.dariEstimasi === '1') perbaruiNetto();
     if (!validateFigmaSppForm()) {
         return;
     }
@@ -2036,24 +2078,8 @@ async function handleFigmaSubmit(e) {
 
         showToast(isEditMode ? "Menyimpan perubahan berkas ke Google Sheets..." : "Menyimpan berkas baru ke Google Sheets...", "info");
 
-        const kirim = (body) => apiFetchJson(url, {
-            method: method,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        });
-        let result = await kirim(data);
+        const result = await kirimPembayaran(url, method, data);
         if (!result) return;
-
-        // Berkas baru mirip berkas yang sudah ada: tanya dulu, bisa tetap disimpan (mis. termin bernilai sama)
-        if (!isEditMode && !result.success && result.perlu_konfirmasi) {
-            const daftar = (result.peringatan || []).map(p => `• ${p}`).join('\n');
-            if (!confirm(`${result.message}\n\n${daftar}\n\nTetap simpan sebagai berkas baru?`)) {
-                showToast('Belum disimpan. Periksa dulu berkas yang mirip di tabel.', 'info');
-                return;
-            }
-            result = await kirim({ ...data, abaikan_peringatan: true });
-            if (!result) return;
-        }
         if (result.success) {
             showToast(result.message || (isEditMode ? "Berkas SPP berhasil diperbarui!" : "Berkas SPP berhasil disimpan!"), "success");
             if (submitted) clearSppDraft(submitted);
@@ -2198,12 +2224,12 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
             // Tanggal teks di sheet yang tidak bisa dibaca kotak tanggal (mis. "18 April") tetap
             // ditampilkan di sampingnya, dan tidak ikut terkirim kecuali kotaknya diubah.
             actionCol = `
-                <div class="flex items-center space-x-1.5">
+                <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 min-w-0">
                     ${tanpaTanggal ? '<span data-tanpa-tanggal class="text-[10px] text-slate-500">Tanggal belum dicatat</span>' : ''}
                     ${raw && !isoValue ? `<span class="text-[10px] text-slate-500" title="Isi di spreadsheet">${escapeHtml(raw)}</span>` : ''}
-                    <input type="date" data-stage="${m.key}" data-initial="${isoValue}" value="${isoValue}"
+                    <input type="date" aria-label="Tanggal ${m.name}" data-stage="${m.key}" data-initial="${isoValue}" value="${isoValue}"
                         oninput="onDetailMilestoneInput(this)"
-                        class="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] bg-white">
+                        class="w-full sm:w-auto min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] bg-white">
                 </div>
             `;
         } else if (raw) {
@@ -2217,7 +2243,7 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
         }
 
         mHtml += `
-            <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-slate-100">
+            <div data-milestone-row class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-slate-100">
                 <div class="flex items-center space-x-2.5 min-w-0">
                     ${milestoneIcon(m.num, isDone)}
                     <div class="min-w-0">
@@ -2261,6 +2287,15 @@ function openModalDetailSPP(noSpp, preserveQuickDate = false) {
 
 let isMilestoneUpdating = false;
 
+function kunciDetailSpp(sibuk) {
+    isMilestoneUpdating = sibuk;
+    const modal = document.getElementById('modal-detail-spp');
+    const card = modal?.querySelector('.modal-card');
+    if (card) card.inert = sibuk;
+    if (modal) modal.ariaBusy = String(sibuk);
+    updateDetailMilestoneState();
+}
+
 let detailMilestoneIsSp2d = false;
 
 function milestoneIcon(num, isDone) {
@@ -2279,7 +2314,7 @@ function getChangedDetailMilestones() {
 
 // Ikon centang ikut berubah saat tanggal diisi/dikosongkan, dan tombol Simpan aktif bila ada perubahan
 function onDetailMilestoneInput(el) {
-    const row = el.closest('.flex.items-center.justify-between');
+    const row = el.closest('[data-milestone-row]');
     const icon = row?.querySelector('.milestone-icon');
     if (icon) {
         const num = Array.from(document.querySelectorAll('#detail-milestone-list input[data-stage]')).indexOf(el) + 1;
@@ -2324,7 +2359,7 @@ async function saveDetailMilestones() {
 
     const btn = document.getElementById('btn-save-milestones');
     const originalHtml = btn ? btn.innerHTML : '';
-    isMilestoneUpdating = true;
+    kunciDetailSpp(true);
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xs"></i><span>Menyimpan...</span>';
@@ -2349,17 +2384,23 @@ async function saveDetailMilestones() {
     } catch (err) {
         showToast("Terjadi kesalahan: " + err.message, "error");
     } finally {
-        isMilestoneUpdating = false;
+        kunciDetailSpp(false);
         if (btn) btn.innerHTML = originalHtml;
-        updateDetailMilestoneState();
     }
 }
+const KOLOM_SP2D_CEPAT = ['quick-sp2d-nomor', 'quick-sp2d-tanggal', 'quick-sp2d-nilai'];
+
 function siapkanSp2dCepat(row, pertahankanIsian = false) {
     if (!pertahankanIsian) {
         setInputValue('quick-sp2d-nomor', row.no_sp2d || '');
         setInputValue('quick-sp2d-tanggal', formatDateForInput(row.tgl_sp2d) || getLocalTodayDate());
         setInputValue('quick-sp2d-nilai', teksNilaiPositif(row.nilai_sp2d));
         delete document.getElementById('quick-sp2d-nilai').dataset.dariEstimasi;
+        KOLOM_SP2D_CEPAT.forEach(id => {
+            const field = document.getElementById(id);
+            field.dataset.initial = field.value;
+            field.classList.remove(...SPP_ERROR_CLASSES);
+        });
     }
     tampilkanEstimasiSp2d(row, true);
 }
@@ -2409,7 +2450,7 @@ async function quickMarkSP2D() {
 
     const btn = document.getElementById('btn-quick-sp2d');
     const originalHtml = btn ? btn.innerHTML : '';
-    isMilestoneUpdating = true;
+    kunciDetailSpp(true);
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xs"></i><span>Menyimpan...</span>';
@@ -2420,21 +2461,17 @@ async function quickMarkSP2D() {
     try {
         showToast("Menandai berkas SP2D Terbit di Google Sheets...", "info");
         const target = refTarget(activeNoSpp, 'modal-detail-spp');
-        const result = await apiFetchJson('/api/spp/milestone', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                year: currentYear,
-                ...(target.noSpp ? { no_spp: target.noSpp } : {}),
-                ...target.extra,
-                stage: 'sp2d',
-                date: tglSp2d,
-                is_sp2d: true,
-                sp2d_otomatis: memakaiEstimasi(document.getElementById('quick-sp2d-nilai')),
-                no_sp2d: noSp2d,
-                tgl_sp2d: tglSp2d,
-                nilai_sp2d: nilaiSp2d
-            })
+        const result = await kirimPembayaran('/api/spp/milestone', 'POST', {
+            year: currentYear,
+            ...(target.noSpp ? { no_spp: target.noSpp } : {}),
+            ...target.extra,
+            stage: 'sp2d',
+            date: tglSp2d,
+            is_sp2d: true,
+            sp2d_otomatis: memakaiEstimasi(document.getElementById('quick-sp2d-nilai')),
+            no_sp2d: noSp2d,
+            tgl_sp2d: tglSp2d,
+            nilai_sp2d: nilaiSp2d
         });
         if (!result) return;
         if (result.success) {
@@ -2446,7 +2483,7 @@ async function quickMarkSP2D() {
     } catch (err) {
         showToast("Terjadi kesalahan: " + err.message, "error");
     } finally {
-        isMilestoneUpdating = false;
+        kunciDetailSpp(false);
         if (btn) {
             btn.disabled = false;
             btn.innerHTML = originalHtml;
@@ -2454,12 +2491,22 @@ async function quickMarkSP2D() {
     }
 }
 
+function perubahanDetailSpp() {
+    const pending = Object.keys(getChangedDetailMilestones()).length;
+    const quick = document.getElementById('detail-quick-sp2d');
+    const sp2d = quick && !quick.classList.contains('hidden') && KOLOM_SP2D_CEPAT.some(id => {
+        const field = document.getElementById(id);
+        return field && field.value !== field.dataset.initial;
+    });
+    return [pending && `${pending} tahap`, sp2d && 'isian SP2D Cepat'].filter(Boolean).join(' dan ');
+}
+
 function closeModalDetailSPP() {
     const modal = document.getElementById('modal-detail-spp');
     if (!modal || modal.classList.contains('hidden')) return true;
     if (isMilestoneUpdating) return false;
-    const pending = Object.keys(getChangedDetailMilestones()).length;
-    if (pending > 0 && !confirm(`Ada ${pending} tahap yang diubah tapi belum disimpan.\n\nTutup tanpa menyimpan?`)) {
+    const pending = perubahanDetailSpp();
+    if (pending && !confirm(`Perubahan pada ${pending} belum disimpan.\n\nTutup dan buang perubahan?`)) {
         return false;
     }
     closeSmoothModal(modal);

@@ -92,6 +92,7 @@ function updateRekapSp2dSummary(m) {
     const warning = document.getElementById('rekap-warning');
     if (warning) {
         const pesan = [];
+        if (m.kontrak_melebihi) pesan.push(`Total tagihan melebihi nilai kontrak pada ${m.kontrak_melebihi} kontrak. Periksa termin dan adendum di penyedia yang ditandai.`);
         if (m.kontrak_berulang) {
             pesan.push(`Pada ${m.kontrak_berulang} kontrak, nilai yang sama muncul di beberapa berkas. Rekap menghitungnya sekali per penyedia dan nomor kontrak. Jika setiap baris memuat porsi termin, total kontrak menjadi ${m.kontrak_per_baris_rp} dan realisasi ${m.realisasi_per_baris_pct}%.`);
         }
@@ -168,7 +169,7 @@ function goToDashboardWithPt(ptIdx) {
         window.location.href = `${baseUrl}?year=${encodeURIComponent(currentYear)}`;
         return;
     }
-    window.location.href = `${baseUrl}?year=${encodeURIComponent(currentYear)}&search=${encodeURIComponent(pt.nama_supplier)}`;
+    window.location.href = `${baseUrl}?year=${encodeURIComponent(currentYear)}&pt=${encodeURIComponent(pt.nama_supplier)}`;
 }
 
 function goToDashboardWithSpp(ptIdx, itemIdx) {
@@ -273,6 +274,7 @@ function renderRekapSp2dTable() {
                 <td class="py-3.5 px-4 text-right font-semibold text-slate-700 tabular-nums whitespace-nowrap">
                     ${escapeHtml(pt.total_nilai_kontrak_rp || 'Rp 0')}
                     ${pt.kontrak_berbeda ? '<div class="text-xs text-amber-700">Periksa nilai kontrak</div>' : ''}
+                    ${pt.kontrak_melebihi ? '<div class="text-xs text-amber-700">Tagihan melebihi kontrak</div>' : ''}
                 </td>
                 <td class="py-3.5 px-5 text-right whitespace-nowrap">
                     <div class="font-extrabold ${hasSp2d ? 'text-[#0e5935]' : 'text-slate-400'} tabular-nums">

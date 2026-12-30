@@ -15,13 +15,14 @@ class RekapKontrak
             $this->kontrak[] = [['nilai' => $nilai, 'tagihan' => $tagihan, 'sisa' => $sisa]];
             return;
         }
-        $this->kontrak['kontrak:'.$nomor][] = compact('nilai', 'tagihan', 'sisa');
+        $tagihanAktif = strtoupper(trim((string) ($row['ket'] ?? ''))) === 'DITOLAK' ? 0.0 : $tagihan;
+        $this->kontrak['kontrak:'.$nomor][] = compact('nilai', 'tagihan', 'sisa', 'tagihanAktif');
     }
 
     public function ringkasan(): array
     {
         $total = $sisa = 0.0;
-        $berulang = $berbeda = 0;
+        $berulang = $berbeda = $melebihi = 0;
         foreach ($this->kontrak as $termin) {
             $nilai = array_column($termin, 'nilai');
             $positif = array_filter($nilai, fn ($v) => $v > 0);
@@ -30,6 +31,9 @@ class RekapKontrak
                 $pagu = reset($unik);
                 $total += $pagu;
                 $sisa += max(0, $pagu - array_sum(array_column($termin, 'tagihan')));
+                if (round(array_sum(array_column($termin, 'tagihanAktif')), 2) > $pagu) {
+                    $melebihi++;
+                }
                 if (count($positif) > 1) {
                     $berulang++;
                 }
@@ -43,6 +47,6 @@ class RekapKontrak
             }
         }
 
-        return compact('total', 'sisa', 'berulang', 'berbeda');
+        return compact('total', 'sisa', 'berulang', 'berbeda', 'melebihi');
     }
 }

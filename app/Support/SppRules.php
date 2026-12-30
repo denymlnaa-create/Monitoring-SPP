@@ -52,6 +52,20 @@ class SppRules
         $money = fn (string $k): float => app(GoogleSheetsService::class)->parseCurrency($get($k));
         $errors = [];
 
+        // Pengenal pertama yang terisi akan menjadi kunci, termasuk saat NO SPP dikosongkan.
+        $nomor = ['no_spp' => 'NO SPP', 'no_bap' => 'No BAP', 'no_bast' => 'No BAST', 'no_bapp' => 'No BAPP'];
+        if ($touches(array_keys($nomor))) {
+            foreach ($nomor as $field => $label) {
+                if ($get($field) === '') {
+                    continue;
+                }
+                if (preg_match('~^(?:[-–—\s]+|n/a)$~iu', $get($field))) {
+                    $errors[$field] = "Isi {$label} dengan nomor sebenarnya atau kosongkan kolom ini.";
+                }
+                break;
+            }
+        }
+
         // Nilai tagihan tidak boleh melebihi nilai kontrak
         if ($touches(['nilai_kontrak', 'nilai_tagihan'])
             && $get('nilai_kontrak') !== '' && $get('nilai_tagihan') !== ''
@@ -61,6 +75,14 @@ class SppRules
 
         // Status SP2D wajib disertai nomor, tanggal, dan nilai SP2D
         $isSp2d = strtoupper($get('ket')) === 'SP2D';
+        if (strtoupper($get('ket')) === 'DITOLAK' && $touches(['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
+            foreach (['no_sp2d', 'tgl_sp2d', 'nilai_sp2d'] as $field) {
+                if ($get($field) !== '') {
+                    $errors[$field] = 'Berkas Ditolak masih berisi data SP2D. Periksa status atau kosongkan nomor, tanggal, dan nilai SP2D.';
+                    break;
+                }
+            }
+        }
         if ($isSp2d && $touches(['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
             if ($get('no_sp2d') === '') {
                 $errors['no_sp2d'] = 'Status SP2D wajib disertai Nomor SP2D.';

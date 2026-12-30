@@ -452,9 +452,72 @@ class KunciBerkasTest extends TestCase
         $kirim(['no_spp' => '00011T', 'nomor_kontrak' => 'K-X', 'nilai_tagihan' => 'Rp 400'])
             ->assertStatus(409)->assertJsonPath('perlu_konfirmasi', true);
         $this->assertCount(2, $rows);
-        // BAST boleh dipakai bersama; termin lain dengan tagihan berbeda tidak diperingatkan
+        // BAST boleh dipakai bersama. Rp 700 + Rp 400 melewati batas Rp 1.000.
         $kirim(['no_spp' => '00011T', 'no_bast' => 'BAST/02', 'nomor_kontrak' => 'K-Y', 'nilai_tagihan' => 'Rp 400'])
+            ->assertConflict()->assertJsonPath('perlu_konfirmasi', true)->assertJsonCount(1, 'peringatan');
+        // Tepat sebesar nilai kontrak boleh langsung disimpan.
+        $kirim(['no_spp' => '00011T', 'no_bast' => 'BAST/02', 'nomor_kontrak' => 'K-Y', 'nilai_tagihan' => 'Rp 300'])
             ->assertCreated();
+    }
+
+    public function test_peringatan_termin_dan_sp2d_memakai_baris_lain_dan_bisa_dikonfirmasi(): void
+    {
+        $rows = [
+            $this->row(['no_spp' => 'A1', 'no_sp2d' => 'SP 001', 'nilai_tagihan' => '700']),
+            $this->row(['no_spp' => 'A2', 'nama_supplier' => 'PT B', 'nilai_tagihan' => '900']),
+            $this->row(['no_spp' => 'A3', 'ket' => 'DITOLAK', 'nilai_tagihan' => '800']),
+        ];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $data = $this->payload(['no_spp' => 'A4', 'nama_supplier' => 'PT. A', 'nomor_kontrak' => ' k-1',
+            'nilai_tagihan' => '500', 'no_sp2d' => 'sp001', 'ket' => 'SP2D', 'tgl_sp2d' => '2026-12-01', 'nilai_sp2d' => '450']);
+        $hasil = $this->postJson('/api/spp', $data)->assertConflict()->assertJsonCount(2, 'peringatan');
+        $this->assertStringContainsString('SP2D', $hasil->json('peringatan.0'));
+        $this->assertStringContainsString('Rp 1.200', $hasil->json('peringatan.1'));
+        $this->assertCount(3, $rows);
+        $this->postJson('/api/spp', $data + ['abaikan_peringatan' => true])->assertCreated();
+        $this->assertCount(4, $rows);
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('metrics.kontrak_melebihi', 1);
+        $this->putJson('/api/spp/A4', $this->versiSpp('A4') + ['uraian' => 'Koreksi'])->assertOk();
+        $edit = $this->versiSpp('A4') + ['nilai_tagihan' => '490'];
+        $this->putJson('/api/spp/A4', $edit)->assertConflict()->assertJsonCount(1, 'peringatan');
+        $this->putJson('/api/spp/A4', $edit + ['abaikan_peringatan' => true])->assertOk();
+        $this->putJson('/api/spp/A4', $this->versiSpp('A4') + ['nilai_tagihan' => '300', 'nilai_sp2d' => '290'])->assertOk();
+        $this->getJson('/api/spp?year=2026')->assertJsonPath('metrics.kontrak_melebihi', 0);
+    }
+
+    public function test_sp2d_cepat_memperingatkan_nomor_sama_sebelum_menyimpan(): void
+    {
+        $rows = [
+            $this->row(['no_spp' => 'A1', 'no_sp2d' => 'SP 001']),
+            $this->row($this->payload(['no_spp' => 'A2'])),
+        ];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        $data = $this->versiSpp('A2') + ['year' => '2026', 'no_spp' => 'A2', 'stage' => 'sp2d', 'is_sp2d' => true,
+            'no_sp2d' => 'sp001', 'tgl_sp2d' => '2026-12-01', 'nilai_sp2d' => '450'];
+        $this->postJson('/api/spp/milestone', $data)->assertConflict()->assertJsonPath('perlu_konfirmasi', true);
+        $this->assertSame('', $rows[1]['ket']);
+        $this->postJson('/api/spp/milestone', $data + ['abaikan_peringatan' => true])->assertOk();
+    }
+
+    public function test_penanda_kosong_tidak_boleh_menjadi_identitas_dan_ditolak_tidak_boleh_berisi_pencairan(): void
+    {
+        $rows = [$this->row(['no_spp' => 'T1', 'no_bap' => '-', 'no_sp2d' => 'SP1'])];
+        $this->fakeSheets($rows);
+        $this->actingAs($this->editor());
+        foreach (['no_spp', 'no_bap', 'no_bast', 'no_bapp'] as $key) {
+            $this->postJson('/api/spp', $this->payload([$key => '-']))->assertUnprocessable()->assertJsonValidationErrors($key);
+        }
+        $edit = $this->versiSpp('T1');
+        $this->putJson('/api/spp/T1', $edit + ['no_spp' => ''])->assertUnprocessable()->assertJsonValidationErrors('no_bap');
+        $tolak = ['ket' => 'DITOLAK', 'catatan' => 'Perbaiki'];
+        foreach (['no_sp2d' => 'SP1', 'tgl_sp2d' => '2026-12-01', 'nilai_sp2d' => '400'] as $field => $value) {
+            $this->postJson('/api/spp', $this->payload($tolak + ['no_spp' => 'A2', $field => $value]))
+                ->assertUnprocessable()->assertJsonValidationErrors($field);
+        }
+        $this->putJson('/api/spp/T1', $edit + $tolak)->assertUnprocessable()->assertJsonValidationErrors('no_sp2d');
+        $this->putJson('/api/spp/T1', $edit + $tolak + ['no_sp2d' => ''])->assertOk();
     }
 
     public function test_rekap_menggabungkan_variasi_penulisan_nama_pt(): void

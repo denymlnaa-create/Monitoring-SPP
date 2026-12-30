@@ -274,12 +274,12 @@
         </div>
 
         <!-- Footer Modal Detail -->
-        <div class="p-4 sm:p-5 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
+        <div class="p-3 sm:p-5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
             <div class="flex items-center space-x-2">
                 @if(auth()->user()?->isEditor())
                     <button type="button" onclick="hapusFromDetailModal()" class="px-3 py-2 border border-rose-200 hover:bg-rose-50 text-rose-600 font-semibold rounded-xl text-xs transition flex items-center space-x-1.5 shadow-2xs">
                         <i class="fa-regular fa-trash-can text-xs"></i>
-                        <span>Hapus Berkas</span>
+                        <span>Hapus<span class="hidden sm:inline"> Berkas</span></span>
                     </button>
                 @endif
                 <span class="text-[11px] text-slate-400 hidden sm:inline">Data tersinkron otomatis</span>
@@ -291,7 +291,7 @@
                 @if(auth()->user()?->isEditor())
                     <button type="button" onclick="editFromDetailModal()" class="px-4 py-2 bg-[#0e5935] hover:bg-[#0b4d2c] text-white font-bold rounded-xl text-xs transition flex items-center space-x-1.5 shadow-xs">
                         <i class="fa-solid fa-pen text-xs"></i>
-                        <span>Ubah Berkas</span>
+                        <span>Ubah<span class="hidden sm:inline"> Berkas</span></span>
                     </button>
                 @endif
             </div>

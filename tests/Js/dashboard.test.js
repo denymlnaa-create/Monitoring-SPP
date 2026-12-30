@@ -157,8 +157,18 @@ test('Contoh 2026, tambah tarif dan kembali manual tidak mengubah denda', async 
     assert.equal(ppn.value, '2.000.000');
     assert.equal(pph.value, 'Rp 454.500');
     assert.equal(denda.value, '600');
-    assert.equal(netto.value, 'Rp 9.775.000');
+    assert.equal(netto.value, 'Rp 19.745.500');
     assert.match(info.textContent, /Rp 19\.745\.500/);
+    tag.value = '';
+    tag.dispatchEvent(new Event('input'));
+    assert.equal(netto.value, '');
+    tag.value = '22.200.000';
+    tag.dispatchEvent(new Event('input'));
+    assert.equal(netto.value, 'Rp 19.745.500');
+    netto.value = '';
+    netto.dispatchEvent(new Event('input'));
+    context.perbaruiPajak();
+    assert.equal(netto.value, '');
     context.siapkanNominalSp2d('Rp 9.000.000');
     assert.equal(netto.value, 'Rp 9.000.000');
     assert.equal(context.memakaiEstimasi(netto), false);
@@ -219,6 +229,99 @@ test('SP2D Cepat menunggu pilihan petugas, mempertahankan nominal lama dan mengi
     assert.equal(nominal.value, '');
     assert.equal(tombol.hidden, true);
     assert.equal(tombol.dataset.nominal, '');
+});
+
+test('Batal dan lanjut konfirmasi untuk SP2D Cepat serta Ubah tidak mengganti berkas atau nominal', async () => {
+    for (const [url, method] of [['/api/spp/milestone', 'POST'], ['/api/spp/A1', 'PUT']]) {
+        const { context, calls } = halaman();
+        context.showToast = () => {};
+        const data = { no_sp2d: 'S1', versi: 'v1', nilai_sp2d: '10.000' };
+        const warning = { success: false, perlu_konfirmasi: true, peringatan: ['Nomor SP2D sudah digunakan'] };
+        context.confirm = msg => { assert.match(msg, /Nomor SP2D/); return false; };
+        const batal = context.kirimPembayaran(url, method, data);
+        calls[0].resolve(warning);
+        assert.equal(await batal, null);
+        assert.equal(calls.length, 1);
+        context.confirm = () => true;
+        const lanjut = context.kirimPembayaran(url, method, data);
+        calls[1].resolve(warning);
+        await new Promise(setImmediate);
+        assert.equal(calls[2].url, url);
+        assert.equal(calls[2].options.method, method);
+        assert.deepEqual(JSON.parse(calls[2].options.body), { ...data, abaikan_peringatan: true });
+        calls[2].resolve({ success: true });
+        assert.equal((await lanjut).success, true);
+    }
+});
+
+test('SP2D Cepat menanyakan isian sebelum ditutup dan membersihkan tanda merah saat berganti berkas', () => {
+    const { context, element } = halaman();
+    element('modal-detail-spp');
+    element('detail-quick-sp2d');
+    const fields = ['nomor', 'tanggal', 'nilai'].map(key => element('quick-sp2d-' + key));
+    let cleared = 0;
+    fields.forEach(f => { f.classList.remove = () => { cleared++; }; });
+    let tutup = 0;
+    context.closeSmoothModal = () => { tutup++; };
+    context.confirm = msg => { assert.match(msg, /SP2D Cepat/); return false; };
+    context.siapkanSp2dCepat({});
+    assert.equal(context.perubahanDetailSpp(), '');
+    for (const field of fields) {
+        const awal = field.value;
+        field.value = 'uji';
+        assert.equal(context.closeModalDetailSPP(), false);
+        field.value = awal;
+    }
+    fields[0].value = 'SP-001';
+    context.siapkanSp2dCepat({}, true);
+    assert.equal(context.closeModalDetailSPP(), false);
+    assert.equal(tutup, 0);
+    context.confirm = () => true;
+    assert.equal(context.closeModalDetailSPP(), true);
+    assert.equal(tutup, 1);
+    cleared = 0;
+    context.siapkanSp2dCepat({ no_sp2d: 'SP-002' });
+    assert.equal(cleared, 3);
+    assert.equal(context.perubahanDetailSpp(), '');
+});
+
+test('Selama simpan tahap, detail terkunci sampai pemuatan ulang selesai termasuk saat gagal', async () => {
+    const { context, element, run, calls } = halaman();
+    const modal = element('modal-detail-spp');
+    const card = element('detail-card');
+    modal.querySelector = s => s === '.modal-card' ? card : null;
+    context.catatVersiSpp(modal, { _versi: 'awal' });
+    context.showToast = () => {};
+    context.getChangedDetailMilestones = () => ({ buat_spp: '2026-01-10' });
+    run("currentDetailNoSpp = 'T1'");
+    let lanjut;
+    context.muatDetailSetelahSimpan = () => new Promise(resolve => { lanjut = resolve; });
+    const pending = context.saveDetailMilestones();
+    assert.equal(card.inert, true);
+    assert.equal(context.closeModalDetailSPP(), false);
+    calls[0].resolve({ success: true });
+    await new Promise(setImmediate);
+    assert.equal(card.inert, true);
+    lanjut();
+    await pending;
+    assert.equal(card.inert, false);
+    const retry = context.saveDetailMilestones();
+    calls[1].reject(new Error('Gagal'));
+    await retry;
+    assert.equal(card.inert, false);
+});
+
+test('Semua kolom pengenal menolak tanda hubung dan Ditolak tidak boleh memuat data SP2D', () => {
+    const { context } = halaman();
+    for (const field of ['no_spp', 'no_bap', 'no_bast', 'no_bapp']) {
+        assert.equal(context.collectSppRuleErrors({ [field]: '-' }, null)[0].field, field);
+        assert.equal(context.collectSppRuleErrors({ [field]: 'BA-001' }, null).length, 0);
+    }
+    for (const field of ['no_sp2d', 'tgl_sp2d', 'nilai_sp2d']) {
+        const row = { ket: 'DITOLAK', no_spp: 'S1', [field]: '500' };
+        assert.equal(context.collectSppRuleErrors(row, ['ket'])[0].field, field);
+        assert.equal(context.collectSppRuleErrors(row, ['uraian']).length, 0);
+    }
 });
 
 test('Versi diambil saat modal dibuka dan konflik mempertahankan isian sampai ditutup', async () => {
@@ -699,6 +802,26 @@ test('Batal menutup detail menghentikan Ubah, Hapus dan tidak membuang tanggal l
     await run('quickMarkSP2D()');
     assert.match(message, /Simpan perubahan tahapan/);
     assert.equal(calls.length, 0);
+});
+
+test('Dari rekap hanya tampil nama kelompok PT yang tepat sampai pengguna mengetik pencarian sendiri', async () => {
+    const rekap = halaman('rekap-sp2d');
+    rekap.run("currentYear = '2026'; allRekapPt = [{nama_supplier:'PT MAJU'}]; goToDashboardWithPt(0)");
+    const { run, context, element } = halaman();
+    context.window.location.search = new URL(rekap.context.window.location.href, 'http://localhost').search;
+    context.loadDashboardData = async () => true;
+    const input = element('figma-search-input');
+    run(`allSPPRows = [
+        {no_spp:'01', nama_supplier:'MAJU', _nama_pt:'PT MAJU'},
+        {no_spp:'02', nama_supplier:'PT MAJU JAYA'},
+        {no_spp:'03', nama_supplier:'PT LAIN', _catatan:'PT MAJU'}
+    ]`);
+    await context.window.onPageReady();
+    assert.equal(input.value, 'PT MAJU');
+    assert.equal(run('getFilteredSortedRows().length'), 1);
+    assert.equal(run('getFilteredSortedRows()[0].no_spp'), '01');
+    context.handleFigmaSearch('PT MAJU');
+    assert.equal(run('getFilteredSortedRows().length'), 3);
 });
 
 test('Tautan rekap kedaluwarsa tidak membuka berkas lain dengan nomor yang sama', async () => {

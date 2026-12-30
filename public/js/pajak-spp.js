@@ -74,9 +74,15 @@ function nilaiNettoSp2d(row) {
     return 'Rp ' + (netto / 100n).toLocaleString('id-ID') + (sen ? ',' + String(sen).padStart(2, '0') : '');
 }
 
-// Hanya perbarui estimasi. Kolom U selalu mengikuti nominal yang dipilih petugas.
+// Hanya ikuti perubahan sumber setelah petugas memilih "Gunakan hasil perhitungan".
 function tampilkanEstimasiSp2d(row, cepat = false) {
     const netto = nilaiNettoSp2d(row);
+    const field = document.getElementById(cepat ? 'quick-sp2d-nilai' : 'input_nilai_sp2d');
+    if (field?.dataset.dariEstimasi === '1' && field.value !== netto) {
+        // Kosongkan hasil lama jika pajak/tagihan belum lengkap. Ketikan manual melepas kaitan ini.
+        setInputValue(field.id, netto);
+        field.classList.remove(...SPP_ERROR_CLASSES);
+    }
     const prefix = cepat ? 'quick-' : '';
     const info = document.getElementById(prefix + 'sp2d-info');
     const tombol = document.getElementById(prefix + 'hitung-netto');
@@ -173,8 +179,7 @@ function pisahkanPilihanPajak(data, values) {
     if ('tarif_ppn' in data || 'tarif_pph' in data || (adaTarif && terkait.some(key => key in data))) {
         data.pajak = { metode: 'termasuk', ppn: values.tarif_ppn || null, pph: values.tarif_pph || null };
     }
-    if (values.ket === 'SP2D' && data.nilai_sp2d && memakaiEstimasi(document.getElementById('input_nilai_sp2d'))
-        && values.nilai_sp2d === nilaiNettoSp2d(values)) {
+    if (data.nilai_sp2d && memakaiEstimasi(document.getElementById('input_nilai_sp2d'))) {
         data.sp2d_otomatis = true;
     }
     fields.forEach(key => delete data[key]);

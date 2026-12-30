@@ -331,6 +331,66 @@ class SPPController extends Controller
         return array_slice($hasil, 0, 5);
     }
 
+    /** Peringatan memakai baris terbaru di tahun aktif. Konfirmasi tidak melewati validasi wajib. */
+    private function konfirmasiPembayaran(Request $request, array $data, array $rows, ?int $baris = null, ?array $changed = null): ?JsonResponse
+    {
+        if ($request->boolean('abaikan_peringatan')) {
+            return null;
+        }
+
+        $baru = $baris === null;
+        $cek = fn (array $fields) => $baru || array_intersect($fields, $changed ?? []);
+        $normalSp2d = static fn ($nomor) => mb_strtoupper(preg_replace('/\s+/u', '', (string) $nomor), 'UTF-8');
+        $sp2d = $normalSp2d($data['no_sp2d'] ?? '');
+        $cekSp2d = $cek(['no_sp2d', 'ket']) && !in_array($sp2d, ['', '-'], true);
+        $kontrak = SppKey::normalKontrak($data['nomor_kontrak'] ?? '');
+        $pt = NamaPt::kunci((string) ($data['nama_supplier'] ?? ''));
+        $pagu = $this->parseCurrency($data['nilai_kontrak'] ?? '');
+        $tagihan = $this->parseCurrency($data['nilai_tagihan'] ?? '');
+        $cekTermin = $cek(['nama_supplier', 'nomor_kontrak', 'nilai_tagihan', 'nilai_kontrak', 'ket'])
+            && $pt !== '' && !in_array($kontrak, ['', '-'], true) && $tagihan > 0
+            && strtoupper(trim((string) ($data['ket'] ?? ''))) !== 'DITOLAK';
+
+        $peringatan = [];
+        $tagihanLain = 0.0;
+        if ($cekSp2d || $cekTermin) {
+            foreach ($rows as $row) {
+                $index = (int) ($row['_row_index'] ?? 0);
+                if ($baris === $index) {
+                    continue;
+                }
+                if ($cekSp2d && $normalSp2d($row['no_sp2d'] ?? '') === $sp2d) {
+                    $nama = trim((string) ($row['nama_supplier'] ?? '')) ?: 'tanpa nama penyedia';
+                    $peringatan[] = "Nomor SP2D {$sp2d} juga dipakai di baris {$index} ({$nama}).";
+                    $cekSp2d = false;
+                }
+                if ($cekTermin && SppKey::normalKontrak($row['nomor_kontrak'] ?? '') === $kontrak
+                    && NamaPt::kunci((string) ($row['nama_supplier'] ?? '')) === $pt
+                    && strtoupper(trim((string) ($row['ket'] ?? ''))) !== 'DITOLAK') {
+                    $tagihanLain += $this->parseCurrency($row['nilai_tagihan'] ?? '');
+                    if ($pagu <= 0) {
+                        $pagu = $this->parseCurrency($row['nilai_kontrak'] ?? '');
+                    }
+                }
+            }
+        }
+        $total = round($tagihanLain + $tagihan, 2);
+        if ($cekTermin && $pagu > 0 && $total > $pagu) {
+            $peringatan[] = "Total tagihan kontrak {$kontrak} untuk penyedia ini menjadi ".Rupiah::format($total)
+                .', melebihi nilai kontrak '.Rupiah::format($pagu).' sebesar '.Rupiah::format($total - $pagu).'. Periksa termin atau adendum.';
+        }
+        if ($baru) {
+            $peringatan = array_merge($peringatan, $this->peringatanDuplikat($data, $rows));
+        }
+
+        return $peringatan ? response()->json([
+            'success' => false,
+            'perlu_konfirmasi' => true,
+            'peringatan' => $peringatan,
+            'message' => 'Periksa kembali data berkas sebelum menyimpan.',
+        ], 409) : null;
+    }
+
     protected function rereadRow(string $year, string $noSpp): ?array
     {
         try {
@@ -447,7 +507,7 @@ class SPPController extends Controller
             $nominalBermasalah = [];
             $ptGroups = [];
             $kontrakPerPt = [];
-            $kontrakBerulang = $kontrakBerbeda = 0;
+            $kontrakBerulang = $kontrakBerbeda = $kontrakMelebihi = 0;
             $tertahanCount = 0;
             $batasTertahan = max(1, (int) config('spp.batas_tertahan_hari', 3));
 
@@ -591,10 +651,12 @@ class SPPController extends Controller
                 $kontrak = $kontrakPerPt[$groupKey]->ringkasan();
                 $ptGroups[$groupKey]['total_nilai_kontrak'] = $kontrak['total'];
                 $ptGroups[$groupKey]['kontrak_berbeda'] = $kontrak['berbeda'];
+                $ptGroups[$groupKey]['kontrak_melebihi'] = $kontrak['melebihi'];
                 $totalNilaiKontrak += $kontrak['total'];
                 $totalSisaKontrak += $kontrak['sisa'];
                 $kontrakBerulang += $kontrak['berulang'];
                 $kontrakBerbeda += $kontrak['berbeda'];
+                $kontrakMelebihi += $kontrak['melebihi'];
                 $nama = NamaPt::tampil((string) $groupKey, $variasiPt[$groupKey], $namaResmi);
                 $ptGroups[$groupKey]['nama_supplier'] = $nama;
                 foreach ($barisPerPt[$groupKey] as $i) {
@@ -684,6 +746,7 @@ class SPPController extends Controller
                     'total_nilai_kontrak_rp' => $this->formatRupiah($totalNilaiKontrak),
                     'kontrak_berulang'       => $kontrakBerulang,
                     'kontrak_berbeda'        => $kontrakBerbeda,
+                    'kontrak_melebihi'       => $kontrakMelebihi,
                     'kontrak_per_baris_rp'   => $this->formatRupiah($totalKontrakPerBaris),
                     'realisasi_per_baris_pct' => $totalKontrakPerBaris > 0
                         ? round($totalNilaiSp2d / $totalKontrakPerBaris * 100, 1) : 0.0,
@@ -778,14 +841,8 @@ class SPPController extends Controller
                 return SppRules::response($errors);
             }
 
-            // Mirip berkas lain: tanya dulu. Pengguna bisa tetap menyimpan (mis. termin dengan nilai sama).
-            if (!$request->boolean('abaikan_peringatan') && ($peringatan = $this->peringatanDuplikat($data, $rows))) {
-                return response()->json([
-                    'success' => false,
-                    'perlu_konfirmasi' => true,
-                    'peringatan' => $peringatan,
-                    'message' => 'Berkas ini mirip dengan berkas yang sudah ada di spreadsheet.',
-                ], 409);
+            if ($konfirmasi = $this->konfirmasiPembayaran($request, $data, $rows)) {
+                return $konfirmasi;
             }
 
             // Berkas yang diinput pasti sudah masuk: tanggal masuk berkas kosong = tanggal hari ini (WIB),
@@ -872,6 +929,9 @@ class SPPController extends Controller
             }
             if ($errors = SppRules::crossFieldErrors($effective, $changed)) {
                 return SppRules::response($errors);
+            }
+            if ($konfirmasi = $this->konfirmasiPembayaran($request, $effective, $allRows, $berkas['baris'], $changed)) {
+                return $konfirmasi;
             }
 
             $keyChanged = SppRecord::keyOf($newNoSpp) !== SppRecord::keyOf($no_spp);
@@ -976,6 +1036,9 @@ class SPPController extends Controller
                 }
                 if ($errors = SppRules::crossFieldErrors($effective, ['ket', 'no_sp2d', 'tgl_sp2d', 'nilai_sp2d'])) {
                     return SppRules::response($errors);
+                }
+                if ($konfirmasi = $this->konfirmasiPembayaran($request, $effective, $allRows, $berkas['baris'], ['ket', 'no_sp2d'])) {
+                    return $konfirmasi;
                 }
             }
 
