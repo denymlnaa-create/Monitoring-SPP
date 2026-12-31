@@ -72,10 +72,6 @@
                             </button>
                         </div>
                     </div>
-                    <div id="detail-jenis-kontrak-field">
-                        <span class="text-slate-400 font-semibold block text-[11px]">Jenis Kontrak</span>
-                        <span class="font-semibold text-slate-700 mt-0.5 block" id="detail-jenis-kontrak">-</span>
-                    </div>
                     <div>
                         <span class="text-slate-400 font-semibold block text-[11px]">Jenis Alat / Barang</span>
                         <span class="font-semibold text-slate-700 mt-0.5 block" id="detail-alat">-</span>
@@ -98,6 +94,10 @@
                     </div>
                 </div>
             </div>
+
+            @if(auth()->user()?->canEdit())
+                @include('partials.dokumen-kontrak', ['mode' => 'detail'])
+            @endif
 
             <!-- 2. Seksi Rincian Keuangan & Anggaran -->
             <div>

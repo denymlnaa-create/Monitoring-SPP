@@ -36,7 +36,7 @@ class PenulisanSheetTest extends TestCase
     {
         $values = Mockery::mock(SpreadsheetsValues::class);
         $values->shouldReceive('get')->andReturnUsing(function ($id, $range) use ($row, $header) {
-            return new ValueRange(['values' => [str_ends_with($range, 'A1:AK1') ? $header : $row]]);
+            return new ValueRange(['values' => [str_ends_with($range, 'A1:AJ1') ? $header : $row]]);
         });
         $values->shouldReceive('batchUpdate')->andReturnUsing(function ($id, BatchUpdateValuesRequest $req) {
             $cells = [];
@@ -190,6 +190,20 @@ class PenulisanSheetTest extends TestCase
         $this->assertSame(500.0, $this->allCells()['2026!J5']);
     }
 
+    public function test_nominal_berawalan_rp_dari_form_disimpan_sebagai_angka(): void
+    {
+        $sheets = $this->fakeSheets($this->existingRow());
+        $sheets->updateRowByNoSpp('2026', '00155T', [
+            'nilai_kontrak' => 'Rp 222.222', 'nilai_tagihan' => 'Rp 111.000,50',
+            'ppn' => 'Rp 11.000', 'pph' => 'Rp 1.500', 'denda' => 'Rp 0', 'nilai_sp2d' => 'Rp 98.500,50',
+        ], 5);
+        $cells = $this->allCells();
+        foreach (['H' => 222222.0, 'I' => 111000.5, 'J' => 111221.5, 'R' => 11000.0,
+            'S' => 1500.0, 'T' => 0.0, 'U' => 98500.5] as $kolom => $nilai) {
+            $this->assertSame($nilai, $cells["2026!{$kolom}5"]);
+        }
+    }
+
     public function test_sisa_kontrak_mempertahankan_sen_dan_mengabaikan_sisa_dari_form(): void
     {
         $sheets = $this->fakeSheets($this->existingRow());
@@ -213,35 +227,35 @@ class PenulisanSheetTest extends TestCase
         $this->assertSame(['2026!R5' => 1100000.0, '2026!S5' => 150000.0], $this->allCells());
     }
 
-    public function test_jenis_kontrak_ditulis_di_ak_saja_dan_ikut_dalam_sidik(): void
+    public function test_simpan_dan_edit_jenis_spp_hanya_memakai_z_pada_tab_dengan_ak(): void
     {
         $row = $this->existingRow();
-        $row[36] = 'Reguler';
-        $sheets = $this->fakeSheets($row);
-        $sheets->addRow('2026', ['no_urut' => 5, 'jenis_kontrak' => 'RPATA', 'ket' => 'SP2D']);
-        $this->assertSame('2026!A:AK', $this->appendCalls[0]['range']);
-        $this->assertSame("'SP2D", $this->appendCalls[0]['values'][35]);
-        $this->assertSame("'RPATA", $this->appendCalls[0]['values'][36]);
-        $sheets->updateRowByNoSpp('2026', '00155T', ['jenis_kontrak' => 'Kontrak Payung'], 5);
-        $this->assertSame(['2026!AK5' => "'Kontrak Payung"], $this->allCells());
-
-        $row[36] = 'RPATA';
         $sidik = SppKey::sidik(array_combine(GoogleSheetsService::FIELD_KEYS, $row));
-        $this->expectException(SheetsUserException::class);
-        $sheets->updateRowByNoSpp('2026', '00155T', ['jenis_kontrak' => ''], 5, $sidik);
+        $row[36] = 'Reguler';
+        $sheets = $this->fakeSheets($row, [...GoogleSheetsService::HEADERS, 'JENIS KONTRAK']);
+        $sheets->addRow('2026', ['no_urut' => 5, 'jenis_spp' => 'KONTRAKTUAL', 'jenis_kontrak' => 'RPATA', 'ket' => 'SP2D']);
+        $this->assertSame('2026!A:AJ', $this->appendCalls[0]['range']);
+        $this->assertCount(36, $this->appendCalls[0]['values']);
+        $this->assertSame("'KONTRAKTUAL", $this->appendCalls[0]['values'][25]);
+        $this->assertSame("'SP2D", $this->appendCalls[0]['values'][35]);
+        $sheets->updateRowByNoSpp('2026', '00155T', ['jenis_spp' => 'RPATA', 'jenis_kontrak' => ''], 5, $sidik);
+        $this->assertSame(['2026!Z5' => "'RPATA"], $this->allCells());
     }
 
     public function test_tab_lama_tetap_36_kolom_dan_ak_tidak_ditimpa(): void
     {
-        $header = array_slice(GoogleSheetsService::HEADERS, 0, 36);
+        $header = GoogleSheetsService::HEADERS;
+        $this->assertCount(36, $header);
+        $this->assertSame('JENIS SPP', $header[25]);
+        $this->assertSame('KET', $header[35]);
         $sheets = $this->fakeSheets($this->existingRow(), $header);
         $sheets->addRow('2025', ['no_urut' => 5, 'no_spp' => '123']);
         $this->assertSame('2025!A:AJ', $this->appendCalls[0]['range']);
         $this->assertCount(36, $this->appendCalls[0]['values']);
         $sheets->updateRowByNoSpp('2025', '00155T', ['jenis_kontrak' => '', 'uraian' => 'Termin 1'], 5);
         $this->assertSame(['2025!Y5' => "'Termin 1"], $this->allCells());
-        $this->expectException(SheetsUserException::class);
         $sheets->updateRowByNoSpp('2025', '00155T', ['jenis_kontrak' => 'Reguler'], 5);
+        $this->assertCount(1, $this->batchCalls);
     }
 
     public function test_edit_hanya_menulis_kolom_yang_dikirim(): void

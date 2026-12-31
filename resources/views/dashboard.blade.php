@@ -19,6 +19,10 @@
         <!-- Pipeline 7 Tahap & Capaian Target -->
         @include('partials.pipeline-target')
 
+        @if(auth()->user()?->canEdit())
+            <div id="pdf-pending" class="space-y-2 empty:hidden" role="alert"></div>
+        @endif
+
         <!-- Tabel Daftar Berkas SPP -->
         @include('partials.table-spp')
     </main>
@@ -47,5 +51,8 @@
     <script src="{{ asset('js/common.js') }}?v={{ filemtime(public_path('js/common.js')) }}"></script>
     <script src="{{ asset('js/pajak-spp.js') }}?v={{ filemtime(public_path('js/pajak-spp.js')) }}"></script>
     <script src="{{ asset('js/dashboard.js') }}?v={{ filemtime(public_path('js/dashboard.js')) }}"></script>
+    @if(auth()->user()?->canEdit())
+        <script src="{{ asset('js/dokumen-spp.js') }}?v={{ filemtime(public_path('js/dokumen-spp.js')) }}"></script>
+    @endif
 </body>
 </html>

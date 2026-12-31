@@ -34,19 +34,19 @@ class MasterDataTest extends TestCase
             ->getJson('/api/master-data')
             ->assertOk()
             ->assertExactJson(['success' => true, 'suppliers' => ['PT MAJU'], 'alat' => ['POMPA AIR'],
-                'kontrak' => ['Reguler', 'RPATA', 'Kontrak Lainnya'],
                 'jenis_spp' => ['SPP-LS', 'KONTRAKTUAL'],
                 'sumber' => ['RM', 'RK', 'PNBP', 'PHLN'],
                 'tarif' => ['ppn' => ['0', '11', '12'], 'pph' => ['0', '1.5', '2']]]);
     }
 
-    public function test_jenis_kontrak_bisa_diedit_editor_dan_dilihat_pembaca(): void
+    public function test_jenis_spp_bisa_difilter_semua_peran_dan_diedit_editor(): void
     {
         $this->actingAs(User::factory()->create(['role' => 'editor']))->get('/')
             ->assertOk()
-            ->assertSee('id="input_jenis_kontrak"', false)
-            ->assertSee('id="master-search-input-kontrak"', false)
-            ->assertSee('id="master-add-btn-kontrak"', false)
+            ->assertSee('id="input_jenis_spp"', false)
+            ->assertDontSee('id="input_jenis_kontrak"', false)
+            ->assertDontSee('id="master-search-input-kontrak"', false)
+            ->assertDontSee('id="master-add-btn-kontrak"', false)
             ->assertSee('id="master-search-input-jenis_spp"', false)
             ->assertSee('id="master-add-btn-jenis_spp"', false)
             ->assertSee('id="master-search-input-sumber"', false)
@@ -58,30 +58,23 @@ class MasterDataTest extends TestCase
             ->assertSee('id="hitung-netto"', false)
             ->assertSee('id="quick-hitung-netto"', false)
             ->assertSee('Gunakan hasil perhitungan')
-            ->assertSee('id="detail-jenis-kontrak"', false);
+            ->assertSee('id="detail-jenis-spp"', false)
+            ->assertSee('id="filter-jenis-spp"', false)
+            ->assertDontSee('id="detail-jenis-kontrak"', false);
 
         $this->actingAs(User::factory()->create(['role' => 'read_only']))->get('/')
             ->assertOk()
             ->assertDontSee('id="input_jenis_kontrak"', false)
-            ->assertSee('id="detail-jenis-kontrak"', false);
+            ->assertSee('id="detail-jenis-spp"', false)
+            ->assertSee('id="filter-jenis-spp"', false)
+            ->assertDontSee('id="detail-jenis-kontrak"', false);
     }
 
-    public function test_tambah_jenis_kontrak_dipakai_bersama_tanpa_mengubah_dropdown_sheet(): void
+    public function test_master_jenis_kontrak_lama_tidak_bisa_ditambah(): void
     {
-        $this->mockSheets()->shouldNotReceive('getSheetsService');
-        $this->actingAs(User::factory()->create(['role' => 'editor']));
-        $this->postJson('/api/master-data/kontrak', ['nama' => '  Kontrak   Payung '])
-            ->assertCreated()->assertJson(['created' => true, 'nama' => 'Kontrak Payung']);
-        $this->postJson('/api/master-data/kontrak', ['nama' => 'KONTRAK PAYUNG'])
-            ->assertOk()->assertJson(['created' => false, 'nama' => 'Kontrak Payung']);
-        $this->postJson('/api/master-data/kontrak', ['nama' => 'rpata'])
-            ->assertOk()->assertJson(['created' => false, 'nama' => 'RPATA']);
-        $this->postJson('/api/master-data/kontrak', ['nama' => '  '])->assertUnprocessable();
-        $this->assertSame(1, ActivityLog::where('action', 'master_create')->count());
-        $this->actingAs(User::factory()->create(['role' => 'admin']))->getJson('/api/master-data')
-            ->assertOk()->assertJsonPath('kontrak', ['Reguler', 'RPATA', 'Kontrak Lainnya', 'Kontrak Payung']);
-        $this->actingAs(User::factory()->create(['role' => 'read_only']))
-            ->postJson('/api/master-data/kontrak', ['nama' => 'X'])->assertForbidden();
+        $this->actingAs(User::factory()->create(['role' => 'editor']))
+            ->postJson('/api/master-data/kontrak', ['nama' => 'RPATA'])->assertNotFound();
+        $this->assertSame(0, ActivityLog::where('action', 'master_create')->count());
     }
 
     public function test_pilihan_jenis_spp_dan_sumber_dibagikan_tanpa_duplikat(): void

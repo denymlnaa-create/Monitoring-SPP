@@ -625,22 +625,24 @@ class ValidasiBerkasTest extends TestCase
         $this->assertSame('SPP-LS', $rows['L1']['jenis_spp']);
     }
 
-    public function test_jenis_kontrak_ikut_simpan_edit_dan_riwayat_tanpa_mengubah_jenis_spp(): void
+    public function test_jenis_spp_tersimpan_dan_mengabaikan_kolom_kontrak_dari_form_lama(): void
     {
         $rows = [];
-        $this->fakeSheets($rows)->shouldReceive('hasJenisKontrak')->with('2026')->andReturn(true);
+        $this->fakeSheets($rows);
         $this->actingAs($this->editor())->postJson('/api/spp', $this->payload('A1', [
             'jenis_kontrak' => 'RPATA', 'jenis_spp' => 'SPP- LS',
         ]))->assertCreated();
-        $this->getJson('/api/spp?year=2026')->assertOk()->assertJsonPath('data.0.jenis_kontrak', 'RPATA');
-        $this->putJson('/api/spp/A1', $this->versiSpp('A1') + ['jenis_kontrak' => 'Kontrak Payung'])->assertOk();
-        $this->assertSame('Kontrak Payung', $rows['A1']['jenis_kontrak']);
-        $this->assertSame('SPP-LS', $rows['A1']['jenis_spp']);
+        $this->getJson('/api/spp?year=2026')->assertOk()
+            ->assertJsonMissingPath('data.0.jenis_kontrak')
+            ->assertJsonPath('data.0.jenis_spp', 'SPP-LS');
+        $this->putJson('/api/spp/A1', $this->versiSpp('A1') + [
+            'jenis_spp' => 'KONTRAKTUAL', 'jenis_kontrak' => 'Reguler',
+        ])->assertOk();
+        $this->assertSame('KONTRAKTUAL', $rows['A1']['jenis_spp']);
         $log = \App\Models\ActivityLog::where('action', 'spp_update')->sole();
-        $this->assertSame('RPATA', $log->old_values['jenis_kontrak']);
-        $this->assertSame('Kontrak Payung', $log->new_values['jenis_kontrak']);
-        $this->putJson('/api/spp/A1', $this->versiSpp('A1') + ['jenis_kontrak' => ''])->assertOk();
-        $this->assertEmpty($rows['A1']['jenis_kontrak']);
+        $this->assertSame('SPP-LS', $log->old_values['jenis_spp']);
+        $this->assertSame('KONTRAKTUAL', $log->new_values['jenis_spp']);
+        $this->assertArrayNotHasKey('jenis_kontrak', $log->new_values);
     }
 
     public function test_parse_tanggal_berbagai_format(): void

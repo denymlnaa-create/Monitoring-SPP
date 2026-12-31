@@ -71,7 +71,6 @@ class StoreSPPRequest extends FormRequest
             'no_spp'           => $isUpdate ? 'sometimes|nullable|string' : 'nullable|string|required_without_all:no_bap,no_bast,no_bapp',
             'nama_supplier'    => $coreRule,
             'nomor_kontrak'    => $coreRule,
-            'jenis_kontrak'    => 'nullable|string|max:255',
             'tgl_mulai'        => 'nullable|string',
             'tgl_selesai'      => 'nullable|string',
             'nomor_adendum'    => 'nullable|string',
@@ -149,7 +148,6 @@ class StoreSPPRequest extends FormRequest
     {
         $messages = [
             'unit.regex' => 'Jumlah unit harus berupa angka bulat, mis. 30.',
-            'jenis_kontrak.max' => 'Jenis kontrak maksimal 255 karakter.',
             'pajak.metode.*' => 'Tagihan selalu termasuk pajak. Muat ulang formulir untuk menghitung kembali.',
             'pajak.ppn.*' => 'Tarif PPN harus antara 0 dan 100 persen dengan maksimal 4 angka desimal.',
             'pajak.pph.*' => 'Tarif PPh harus antara 0 dan 100 persen dengan maksimal 4 angka desimal.',

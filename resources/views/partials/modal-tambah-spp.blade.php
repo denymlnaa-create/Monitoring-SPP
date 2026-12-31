@@ -88,20 +88,6 @@
                     </div>
                 </div>
 
-                <div id="jenis-kontrak-field">
-                    <label for="input_jenis_kontrak" class="block font-semibold text-slate-700 mb-1">
-                        Jenis kontrak <span class="text-[10px] font-normal text-slate-400">(opsional)</span>
-                    </label>
-                    <div class="relative">
-                        <select id="input_jenis_kontrak" name="jenis_kontrak"
-                            class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] bg-white transition">
-                            <option value="">— Pilih jenis kontrak —</option>
-                        </select>
-                        @include('partials.master-cari', ['type' => 'kontrak', 'label' => 'jenis kontrak'])
-                    </div>
-                    @include('partials.master-tambah', ['type' => 'kontrak', 'label' => 'jenis kontrak', 'placeholder' => 'Contoh: Kontrak Payung'])
-                </div>
-
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                         <label class="block font-semibold text-slate-700 mb-1">Tanggal mulai kontrak</label>
@@ -133,6 +119,8 @@
                         </div>
                     </div>
                 </div>
+
+                @include('partials.dokumen-kontrak', ['mode' => 'form'])
 
                 <!-- Header Seksi: BARANG & PEMBAYARAN -->
                 <div class="pt-2">

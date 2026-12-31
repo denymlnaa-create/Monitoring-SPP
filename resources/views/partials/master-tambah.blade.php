@@ -15,7 +15,7 @@
         <div class="flex items-center gap-1.5">
             <input type="text" id="master-add-input-{{ $type }}" maxlength="255" placeholder="{{ $placeholder }}"
                 onkeydown="if (event.key === 'Enter') { event.preventDefault(); saveMasterItem('{{ $type }}'); } else if (event.key === 'Escape') { event.preventDefault(); toggleMasterAdd('{{ $type }}', false); }"
-                class="flex-1 min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] {{ $type === 'kontrak' ? '' : 'uppercase' }}">
+                class="flex-1 min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs outline-none focus:border-[#0e5935] uppercase">
             <button type="button" id="master-add-save-{{ $type }}" onclick="saveMasterItem('{{ $type }}')"
                 class="px-2.5 py-1.5 bg-[#0e5935] hover:bg-[#0b4d2c] text-white rounded-lg text-[11px] font-bold whitespace-nowrap">Simpan</button>
             <button type="button" onclick="toggleMasterAdd('{{ $type }}', false)"

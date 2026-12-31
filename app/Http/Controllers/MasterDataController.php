@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\JenisAlat;
-use App\Models\JenisKontrak;
 use App\Models\PilihanSpp;
 use App\Models\SppRecord;
 use App\Models\Supplier;
@@ -35,7 +34,6 @@ class MasterDataController extends Controller
             'success' => true,
             'suppliers' => Supplier::where('tampil_di_pilihan', true)->orderBy('nama')->pluck('nama'),
             'alat' => JenisAlat::orderBy('nama')->pluck('nama'),
-            'kontrak' => JenisKontrak::orderBy('id')->pluck('nama'),
             'jenis_spp' => PilihanSpp::where('kategori', 'jenis_spp')->orderBy('id')->pluck('nama'),
             'sumber' => PilihanSpp::where('kategori', 'sumber')->orderBy('id')->pluck('nama'),
             'tarif' => TarifPajak::pilihan(),
@@ -60,7 +58,6 @@ class MasterDataController extends Controller
             'ppn', 'pph' => $this->storeTarif($type, $nama),
             'supplier' => $this->storeSupplier($nama),
             'alat' => $this->storeAlat($nama),
-            'kontrak' => $this->storeKontrak($nama),
             'jenis_spp', 'sumber' => $this->storePilihanSpp($type, $nama),
             default => abort(404),
         };
@@ -120,21 +117,6 @@ class MasterDataController extends Controller
         $this->logCreated('tarif pajak', $label);
 
         return $this->created($persen, "{$label} ditambahkan dan langsung dipilih.");
-    }
-
-    protected function storeKontrak(string $nama): JsonResponse
-    {
-        $kontrak = JenisKontrak::firstOrCreate(
-            ['nama_normalized' => mb_strtolower($nama, 'UTF-8')],
-            ['nama' => $nama]
-        );
-        if (!$kontrak->wasRecentlyCreated) {
-            return $this->alreadyExists($kontrak->nama);
-        }
-
-        $this->logCreated('jenis kontrak', $kontrak->nama);
-
-        return $this->created($kontrak->nama, "'{$kontrak->nama}' ditambahkan ke daftar jenis kontrak.");
     }
 
     protected function storeSupplier(string $nama): JsonResponse

@@ -14,7 +14,7 @@ class ActivityLogController extends Controller
      * Kelompok aksi untuk filter di halaman Riwayat Aktivitas.
      */
     protected const CATEGORY_ACTIONS = [
-        'spp' => ['spp_create', 'spp_update', 'spp_milestone', 'spp_delete', 'spp_catatan', 'master_create', 'sheet_create', 'sheet_update', 'sheet_delete', 'sync_initial', 'year_create'],
+        'spp' => ['spp_create', 'spp_update', 'spp_milestone', 'spp_delete', 'spp_catatan', 'master_create', 'sheet_create', 'sheet_update', 'sheet_delete', 'sync_initial', 'year_create', 'pdf_upload', 'pdf_replace', 'pdf_archive', 'pdf_delete'],
         'akun' => ['user_create', 'user_update', 'user_delete', 'password_change'],
         'login' => ['login', 'login_failed', 'login_locked', 'logout'],
     ];

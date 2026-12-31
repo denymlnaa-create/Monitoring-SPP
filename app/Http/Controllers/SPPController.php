@@ -524,8 +524,8 @@ class SPPController extends Controller
             ];
 
             $catatanMap = SppCatatan::where('tahun', $year)->get()->keyBy('no_spp_key');
-            $tarifMap = SppRecord::where('tahun', $year)->whereNotNull('pengaturan_pajak')
-                ->get(['no_spp_key', 'pengaturan_pajak'])->keyBy('no_spp_key');
+            $salinan = SppRecord::where('tahun', $year)
+                ->get(['id', 'no_spp_key', 'pengaturan_pajak'])->keyBy('no_spp_key');
             $tabId = $this->sheetsService->loadedTabId($year);
 
             foreach ($rows as $rowIdx => $row) {
@@ -534,7 +534,9 @@ class SPPController extends Controller
                 $kunci = SppRecord::keyOf($rows[$rowIdx]['_key']);
                 $catatan = $catatanMap->get($kunci);
                 // Abaikan tarif yang tidak cocok lagi setelah nominal di sheet diubah.
-                $pilihan = $tarifMap->get($kunci)?->pengaturan_pajak;
+                $record = $salinan->get($kunci);
+                $rows[$rowIdx]['_spp_id'] = $record?->id;
+                $pilihan = $record?->pengaturan_pajak;
                 $rows[$rowIdx]['_versi'] = SppKey::versi($year, $tabId, $rows[$rowIdx]['_sidik'], $catatan?->catatan, $pilihan);
                 if ($pilihan && !PajakSpp::errors($row, $pilihan)) {
                     $rows[$rowIdx]['_pajak'] = $pilihan;
@@ -684,6 +686,7 @@ class SPPController extends Controller
                 $baris = array_map(fn ($i) => (int) ($rows[$i]['_row_index'] ?? 0), $idxList);
                 foreach ($idxList as $i) {
                     $rows[$i]['_dobel_baris'] = $baris;
+                    $rows[$i]['_spp_id'] = null;
                     unset($rows[$i]['_pajak']);
                     if ($jumlahKunci[SppRecord::keyOf($rows[$i]['_key'])] > 1) {
                         $rows[$i]['_catatan'] = null;
@@ -729,7 +732,6 @@ class SPPController extends Controller
             return response()->json([
                 'success' => true,
                 'year'    => $year,
-                'has_jenis_kontrak' => $this->sheetsService->hasJenisKontrak($year),
                 'sheet_id' => $tabId,
                 'years' => array_values(array_filter(array_column($this->sheetsService->loadedTabs(), 'title'),
                     static fn ($title) => preg_match('/^\d{4}$/D', $title))),
@@ -951,16 +953,20 @@ class SPPController extends Controller
                 $this->saveCatatan($year, $newNoSpp, $request->input('catatan'));
             }
             [$newRow, $rowsAfter] = $this->sesudahDitulis($year, $berkas, $newNoSpp);
+            // Penulisan sudah berhasil. Jika pembacaan ulang gagal, simpan koreksi berkas
+            // unik pada ID yang sama agar sinkronisasi berikutnya tidak melepas lampirannya.
+            $sementara = $newRow === null && $no_spp !== '' && !$berkas['dobel'];
+            $deskripsi = $no_spp === '' ? "Mengubah berkas SPP di {$berkas['label']} (kini '{$newNoSpp}')" : "Mengubah berkas SPP '{$newNoSpp}'";
             $this->syncService->recordWebChange(
-                $year, 'spp_update', $berkas['label'], $oldRow, $newRow,
-                $no_spp === '' ? "Mengubah berkas SPP di {$berkas['label']} (kini '{$newNoSpp}')" : "Mengubah berkas SPP '{$newNoSpp}'",
-                $rowsAfter, $pajak
+                $year, 'spp_update', $berkas['label'], $oldRow, $sementara ? $effective : $newRow,
+                $deskripsi.($sementara ? ' (menunggu konfirmasi baca ulang)' : ''), $rowsAfter, $pajak
             );
 
             return response()->json([
                 'success' => true,
                 'sidik_tersimpan' => $newRow ? SppKey::sidik($newRow) : null,
-                'message' => "Berkas SPP '{$berkas['label']}' berhasil diperbarui.",
+                'message' => $newRow ? "Berkas SPP '{$berkas['label']}' berhasil diperbarui."
+                    : 'Perubahan tersimpan di spreadsheet. Pembacaan ulang tertunda, periksa setelah sinkronisasi.',
             ]);
         } catch (YearSheetNotFoundException $e) {
             return $e->render();

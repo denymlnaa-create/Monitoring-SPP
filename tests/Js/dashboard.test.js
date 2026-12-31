@@ -12,7 +12,11 @@ function halaman(nama = 'dashboard') {
         URLSearchParams, console, Event, setInterval() {},
         window: { location: { search: '' }, APP_AUTH: { canEdit: true }, addEventListener() {} },
         document: {
-            addEventListener(type, fn) { (listeners[type] ??= []).push(fn); }, querySelectorAll: () => [],
+            addEventListener(type, fn, capture) {
+                const list = listeners[type] ??= [];
+                if (capture === true) list.unshift(fn);
+                else list.push(fn);
+            }, querySelectorAll: () => [],
             getElementById: id => elements[id] || null,
         },
     });
@@ -24,7 +28,7 @@ function halaman(nama = 'dashboard') {
     context.animateCountValue = (el, n) => { if (el) el.innerText = String(n); };
     const element = id => elements[id] = {
         id, dataset: {}, hasAttribute: () => false, addEventListener() {}, focus() {}, querySelector: () => null,
-        dispatchEvent(e) { for (const fn of listeners[e.type] || []) fn({ target: this }); },
+        dispatchEvent(e) { for (const fn of listeners[e.type] || []) fn({ ...e, target: this }); },
         classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, style: {},
     };
     return { context, calls, element, run };
@@ -577,8 +581,56 @@ function formSppUntukDisimpan(edit = false) {
     context.closeSmoothModal = () => { modal.closed = true; };
     form.reset = () => { nomor.value = ''; };
     const submit = () => context.handleFigmaSubmit({ preventDefault() {} });
-    return { context, calls, submit, modal, card, tombol, nomor, storage, key: context.sppDraftKey() };
+    return { context, calls, submit, modal, card, tombol, nomor, storage, element, run, key: context.sppDraftKey() };
 }
+
+test('Menambahkan PDF saja pada SPP bernomor SP2D tidak menawarkan perubahan status', async () => {
+    const { context, calls, submit, element, run } = formSppUntukDisimpan(true);
+    const ket = element('input_ket');
+    ket.value = '';
+    element('input_no_sp2d').value = 'P-99';
+    const values = { no_spp: 'XX001', no_sp2d: 'P-99', ket: '' };
+    run('editInitialValues = ' + JSON.stringify(values));
+    context.collectSppFormValues = () => ({ ...values, ket: ket.value });
+    let tanya = 0, dipasang = 0;
+    context.confirm = () => { tanya++; return true; };
+    context.window.pdfSpp = { form: {
+        pending: true, validasi: () => true, tutup() {},
+        setelahSimpan: async () => { dipasang++; return true; },
+    } };
+    await submit();
+    assert.equal(tanya, 0);
+    assert.equal(dipasang, 1);
+    assert.equal(ket.value, '');
+    assert.equal(calls.length, 0);
+});
+
+test('Pencarian nomor tunggal mengabaikan spasi dan nol di depan tanpa menghilangkan pencarian sebagian', () => {
+    const { run, context } = halaman();
+    run("allSPPRows = [{ no_spp:'00345 T' }, { no_spp:'0345B' }]");
+    for (const q of ['00345T', '345t', '0 0345 T', '0034']) {
+        context.handleFigmaSearch(q);
+        assert.equal(context.getFilteredSortedRows().length, 1);
+        assert.equal(context.getFilteredSortedRows()[0].no_spp, '00345 T');
+    }
+});
+
+test('Gagal sinkron otomatis tetap menyimpan ID tab asal untuk validasi edit, kecuali jika tab berubah', async () => {
+    const { run, calls, element } = halaman();
+    const btn = element('btn-tambah-spp');
+    run("currentYear = dashboardYear = '2026'; activeSheetId = 0; allSPPRows = [{ no_spp:'A' }]");
+    let loading = run('loadDashboardData(currentYear, {silent:true})');
+    calls[0].resolve({ success: false, message: 'Koneksi gagal' });
+    await loading;
+    assert.equal(run('activeSheetId'), 0);
+    assert.equal(run('allSPPRows.length'), 1);
+    assert.equal(btn.disabled, true);
+    loading = run('loadDashboardData(currentYear, {silent:true})');
+    calls[1].resolve({ success: false, tab_changed: true });
+    await loading;
+    assert.equal(run('activeSheetId'), null);
+    assert.equal(run('allSPPRows.length'), 0);
+});
 
 test('Simpan lambat mengunci form, mencegah kirim ganda dan mempertahankan draf jika koneksi gagal', async () => {
     const { context, calls, submit, modal, card, tombol, nomor, storage, key } = formSppUntukDisimpan();
@@ -709,52 +761,44 @@ test('Jenis SPP dan sumber dana bisa dicari, ditambah, dikosongkan, dan dipulihk
     assert.equal(sumber.select.value, 'PHLN');
 });
 
-test('Jenis kontrak dapat dicari, ditambah dari hasil parsial, dan otomatis dipilih', async () => {
-    const { context, calls, element, run } = halaman();
+test('Filter jenis SPP mengikuti kolom Z, pencarian, status, dan perubahan tahun', () => {
+    const { context, run, element } = halaman();
     context.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
-    context.Event = Event;
-    context.setTimeout = () => {};
-    const events = [];
-    const select = Object.assign(element('input_jenis_kontrak'), {
-        options: [],
-        appendChild(option) { this.options.push(option); },
-        dispatchEvent(event) { events.push(event.type); },
+    const filter = Object.assign(element('filter-jenis-spp'), {
+        value: '',
+        replaceChildren(...options) { this.options = options; this.value = options[0].value; },
     });
-    Object.defineProperty(select, 'innerHTML', { set() { this.options = []; } });
-    const list = Object.assign(element('master-search-list-kontrak'), {
-        children: [],
-        appendChild(child) { this.children.push(child); },
-    });
-    const input = element('master-search-input-kontrak');
-    element('master-add-box-kontrak');
-    const add = element('master-add-input-kontrak');
-    context.document.createElement = () => ({
-        setAttribute() {}, addEventListener(type, handler) { this[type] = handler; },
-    });
-    run("prepareMasterSelects({ jenis_kontrak: 'RPATA' })");
-    calls[0].resolve({ success: true, kontrak: ['Reguler', 'RPATA', 'Kontrak Lainnya'] });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(select.value, 'RPATA');
-    assert.deepEqual(select.options.map(o => o.value), ['', 'Reguler', 'RPATA', 'Kontrak Lainnya']);
-    input.value = 'Kontrak lain';
-    run("renderMasterSearch('kontrak')");
-    assert.deepEqual(list.children.map(b => b.textContent), ['Kontrak Lainnya', '+ Tambah "Kontrak lain"']);
-    list.children[1].click();
-    assert.equal(add.value, 'Kontrak lain');
-    const save = run("saveMasterItem('kontrak')");
-    assert.equal(calls[1].url, '/api/master-data/kontrak');
-    assert.deepEqual(JSON.parse(calls[1].options.body), { nama: 'Kontrak lain' });
-    calls[1].resolve({ success: true, created: true, nama: 'Kontrak lain' });
-    await save;
-    assert.equal(select.value, 'Kontrak lain');
-    assert.deepEqual(events, ['input', 'change']);
-    assert.equal(run('masterData.alat.length'), 0);
-    run("fillMasterSelect('kontrak', 'Jenis lama')");
-    assert.equal(select.value, 'Jenis lama');
-    run('setJenisKontrakAvailable(false)');
-    assert.equal(select.disabled, true);
-    run('setJenisKontrakAvailable(true)');
-    assert.equal(select.disabled, false);
+    Object.defineProperty(filter, 'selectedOptions', { get() { return this.options.filter(o => o.value === this.value); } });
+    const jumlah = element('filter-count-sp2d');
+    run(`allSPPRows = [
+        { no_spp: 'A', jenis_spp: 'SPP- LS', ket: 'SP2D', jenis_kontrak: 'Reguler' },
+        { no_spp: 'B', jenis_spp: ' spp ls ', ket: '', _tahap_aktif: 'tahap_1' },
+        { no_spp: 'C', jenis_spp: 'KONTRAKTUAL', ket: 'SP2D' },
+        { no_spp: 'D', jenis_spp: '', jenis_kontrak: 'RPATA' },
+    ]; refreshJenisSppFilter()`);
+    assert.deepEqual(filter.options.map(o => o.text), ['Semua jenis SPP', 'Belum diisi (1)', 'KONTRAKTUAL (1)', 'SPP-LS (2)']);
+    const hasil = () => run('getFilteredSortedRows().map(row => row.no_spp).join(",")');
+    filter.value = 'jenis:spp-ls';
+    run('tablePage = 3; applyJenisSppFilter()');
+    assert.equal(run('tablePage'), 1);
+    assert.equal(jumlah.innerText, 1);
+    assert.equal(hasil(), 'B,A');
+    run("setFigmaFilter('sp2d'); refreshJenisSppFilter()");
+    assert.equal(hasil(), 'A');
+    run("setStageFilter('tahap_1'); handleFigmaSearch('SPP-LS')");
+    assert.equal(hasil(), 'B');
+    run("setStageFilter(null); handleFigmaSearch('')");
+    filter.value = 'jenis:';
+    run('applyJenisSppFilter()');
+    assert.equal(hasil(), 'D');
+    run("cariBerkasDobel('A')");
+    assert.equal(filter.value, '');
+    filter.value = 'jenis:spp-ls';
+    run("handleFigmaSearch(''); allSPPRows = [{ no_spp: 'E', jenis_spp: 'BARU' }]; refreshJenisSppFilter()");
+    assert.equal(filter.value, '');
+    assert.equal(hasil(), 'E');
+    run('resetDashboardNumbers()');
+    assert.equal(filter.disabled, true);
 });
 
 test('Respons tahun lama dan kegagalan permintaan lama tidak mengganti data terbaru', async () => {
@@ -875,6 +919,67 @@ test('Filter status dan tahap tidak saling mengunci', () => {
     assert.equal(run('getFilteredSortedRows()[0].ket'), '');
     run("setFigmaFilter('sp2d')");
     assert.equal(run('getFilteredSortedRows()[0].ket'), 'SP2D');
+});
+
+test('Nominal mengikuti ketikan, posisi kursor dan penghapusan di sekitar titik ribuan', () => {
+    const { context, element } = halaman();
+    const input = Object.assign(element('input_nilai_kontrak'), {
+        value: '', selectionStart: 0, selectionEnd: 0,
+        matches: selector => selector === 'input[data-terbilang]',
+        hasAttribute: name => name === 'data-terbilang',
+        setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+        _terbilangHint: element('hint'),
+    });
+    const edit = (data, inputType = 'insertText') => {
+        input.dispatchEvent({ type: 'beforeinput', data, inputType });
+        let { selectionStart: start, selectionEnd: end } = input;
+        if (start === end && inputType === 'deleteContentBackward') start--;
+        input.value = input.value.slice(0, start) + data + input.value.slice(end);
+        input.setSelectionRange(start + data.length, start + data.length);
+        input.dispatchEvent({ type: 'input', inputType, data });
+    };
+    for (const digit of '222222') edit(digit);
+    assert.equal(input.value, 'Rp 222.222');
+    assert.equal(input._terbilangHint.textContent, 'dua ratus dua puluh dua ribu dua ratus dua puluh dua rupiah');
+    input.setSelectionRange(5, 5);
+    edit('9');
+    assert.equal(input.value, 'Rp 2.292.222');
+    assert.equal(input.selectionStart, 7);
+    input.setSelectionRange(5, 5);
+    edit('', 'deleteContentBackward');
+    assert.equal(input.value, 'Rp 292.222');
+    assert.equal(input.selectionStart, 3);
+    input.setSelectionRange(0, input.value.length);
+    edit('0');
+    assert.equal(input.value, 'Rp 0');
+    edit('', 'deleteContentBackward');
+    assert.equal(input.value, '');
+    context.setInputValue(input.id, '1234567,50');
+    assert.equal(input.value, 'Rp 1.234.567,50');
+});
+
+test('Nominal yang ditempel mempertahankan sen dan tidak menebak format yang salah', () => {
+    const { context } = halaman();
+    const field = { setSelectionRange() {} };
+    const paste = value => {
+        field.value = value;
+        field.selectionStart = value.length;
+        context.isiRupiah(field, value, { inputType: 'insertFromPaste' });
+        return field.value;
+    };
+    assert.equal(paste('11100000'), 'Rp 11.100.000');
+    assert.equal(paste('Rp 1 500 000,05'), 'Rp 1.500.000,05');
+    assert.equal(paste('1.500.00'), '1.500.00');
+    assert.equal(paste('Rp 1.500.00'), 'Rp 1.500.00');
+    assert.equal(paste('Rp -13.000'), 'Rp -13.000');
+    assert.equal(paste(''), '');
+    for (const data of '1500,50') {
+        field.value += data;
+        field.selectionStart = field.value.length;
+        context.isiRupiah(field, field.value, { inputType: 'insertText', data });
+    }
+    assert.equal(field.value, 'Rp 1.500,50');
+    assert.equal(context.senPajak(field.value), 150050n);
 });
 
 test('Nominal salah format ditolak dan terbilang negatif mempertahankan sen', () => {

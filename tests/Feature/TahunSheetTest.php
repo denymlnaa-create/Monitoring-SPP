@@ -59,7 +59,7 @@ class TahunSheetTest extends TestCase
         $api = Mockery::mock(\Google\Service\Sheets::class);
         $api->spreadsheets_values = Mockery::mock(SpreadsheetsValues::class);
         $api->spreadsheets_values->shouldReceive('get')->andReturnUsing(function ($id, $range) use ($values) {
-            $rows = str_ends_with($range, 'A1:AK1') ? array_slice($values, 0, 1) : $values;
+            $rows = str_ends_with($range, 'A1:AJ1') ? array_slice($values, 0, 1) : $values;
 
             return new \Google\Service\Sheets\ValueRange(['values' => $rows]);
         });
@@ -110,30 +110,32 @@ class TahunSheetTest extends TestCase
         $this->assertSame('00155T', $rows[0]['no_spp']);
     }
 
-    public function test_tab_2026_membaca_ak_tanpa_menganggap_contoh_di_ak2_sebagai_nilai(): void
+    public function test_jenis_spp_hanya_dibaca_dari_z_meski_tab_lama_memiliki_ak(): void
     {
         $baris = array_fill(0, 37, '');
         $baris[12] = '001';
+        $baris[25] = 'KONTRAKTUAL';
         $baris[35] = 'SP2D';
         $baris[36] = 'Reguler,RPATA,Kontrak Lainnya';
         $kedua = array_replace($baris, [12 => '002', 36 => 'RPATA']);
-        $this->sheetsWithValues([GoogleSheetsService::HEADERS, $baris, $kedua]);
+        $this->sheetsWithValues([[...GoogleSheetsService::HEADERS, 'JENIS KONTRAK'], $baris, $kedua]);
         $this->actingAs(User::factory()->create(['role' => 'editor']))->getJson('/api/spp?year=2026')
-            ->assertOk()->assertJsonPath('has_jenis_kontrak', true)
-            ->assertJsonPath('data.0.jenis_kontrak', '')
-            ->assertJsonPath('data.1.jenis_kontrak', 'RPATA')
+            ->assertOk()->assertJsonMissingPath('has_jenis_kontrak')
+            ->assertJsonMissingPath('data.0.jenis_kontrak')
+            ->assertJsonMissingPath('data.1.jenis_kontrak')
+            ->assertJsonPath('data.1.jenis_spp', 'KONTRAKTUAL')
             ->assertJsonPath('data.1.ket', 'SP2D');
     }
 
     public function test_tab_tanpa_header_jenis_kontrak_tidak_membaca_isi_ak_lain(): void
     {
-        $header = array_slice(GoogleSheetsService::HEADERS, 0, 36);
+        $header = [...GoogleSheetsService::HEADERS, 'CATATAN'];
         $baris = array_fill(0, 37, '');
         $baris[12] = '001';
         $baris[36] = 'Catatan lain';
         $this->sheetsWithValues([$header, $baris]);
         $this->actingAs(User::factory()->create(['role' => 'editor']))->getJson('/api/spp?year=2025')
-            ->assertOk()->assertJsonPath('has_jenis_kontrak', false)->assertJsonPath('data.0.jenis_kontrak', '');
+            ->assertOk()->assertJsonMissingPath('data.0.jenis_kontrak')->assertJsonPath('data.0.jenis_spp', '');
     }
 
     public function test_form_dari_tab_sebelumnya_ditolak_sebelum_tulis(): void

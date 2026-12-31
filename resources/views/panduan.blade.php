@@ -276,6 +276,7 @@
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">d. Daftar berkas SPP</h3>
                     <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
                         <li><b>Cari</b>: ketik nama perusahaan, NO SPP, nomor kontrak, jenis alat, atau No BAP/BAST/BAPP.</li>
+                        <li>Gunakan filter <b>Jenis SPP</b> untuk menyaring berkas menurut isi kolom Z pada tahun aktif. Pilih <b>Belum diisi</b> untuk melihat berkas tanpa jenis SPP atau <b>Semua jenis SPP</b> untuk melepas filter.</li>
                         <li><b>Status</b>: saring berkas menurut status (Semua, SP2D Terbit, Dalam Proses, Tertahan, Belum Lengkap, Ditolak).</li>
                         <li><b>Urutkan</b>: klik judul kolom (No. SPP, Supplier, Nilai kontrak, Progres, Status). Bawaannya, berkas terbaru tampil paling atas.</li>
                         <li>Tabel menampilkan <b>10 berkas per halaman</b>; gunakan tombol halaman di bawah tabel.</li>
@@ -348,15 +349,22 @@
                     <ol class="langkah space-y-2 text-sm text-slate-600">
                         <li>Pastikan <b>tahun</b> di bilah atas sudah benar, lalu klik <b>+ Tambah SPP</b>.</li>
                         <li>Isi formulir yang terdiri dari 4 tab: <b>Kontrak</b>, <b>Keuangan</b>, <b>Alur berkas</b>, dan <b>SP2D</b>. Pindah tab dengan tombol <b>Lanjut</b> atau klik nama tabnya.</li>
-                        <li>Untuk <b>nama PT</b>, <b>jenis alat</b>, <b>jenis kontrak</b>, <b>jenis SPP</b>, dan <b>sumber dana</b>, klik kolom lalu ketik sebagian nama untuk mencari. Untuk menambahkan pilihan baru, klik <b>Tambah</b> lalu <b>Simpan</b>. Pilihan baru langsung terpilih dan bisa dipakai lagi.</li>
+                        <li>Untuk <b>nama PT</b>, <b>jenis alat</b>, <b>jenis SPP</b>, dan <b>sumber dana</b>, klik kolom lalu ketik sebagian nama untuk mencari. Untuk menambahkan pilihan baru, klik <b>Tambah</b> lalu <b>Simpan</b>. Pilihan baru langsung terpilih dan bisa dipakai lagi.</li>
                         <li>Berkas baru memakai <b>SPP-LS</b> dan <b>RM</b>. Keduanya bisa diganti atau dikosongkan. Jenis SPP baru juga ditambahkan ke dropdown yang sudah ada di kolom Z. Sumber dana masuk ke kolom AA saat berkas disimpan.</li>
-                        <li><b>Jenis kontrak</b> boleh dikosongkan. Kolom ini muncul jika judul AK1 di tab tahun yang dipilih adalah <b>JENIS KONTRAK</b>. Saat berkas disimpan, pilihan masuk ke kolom AK.</li>
                         <li>Di tab <b>Keuangan</b>, isi <b>Nilai tagihan / SPM</b> untuk satu pembayaran. Jika sesuai dengan dokumen, klik <b>Pakai contoh 2026</b> untuk menghitung PPN 11% yang sudah termasuk dalam tagihan dan PPh 1,5% dari nilai setelah PPN dikurangi.</li>
                         <li>Tagihan sudah termasuk pajak. Pilih tarif PPN dan PPh yang sesuai atau klik <b>Tambah tarif</b>. Nominal otomatis dibulatkan ke rupiah terdekat. Isi 0 jika tidak ada pajak. Total PPN dan PPh tidak boleh melebihi nilai tagihan.</li>
                         <li>Estimasi SP2D dihitung dari tagihan dikurangi PPN dan PPh. Isi nilai sesuai dokumen atau klik <b>Gunakan hasil perhitungan</b> untuk menyalin estimasi. Angka yang disalin bisa diedit. Jika pajak berubah, cek kembali nominal sebelum menyimpan.</li>
                         <li>Periksa nominal sebelum menyimpan. Pilih <b>Manual</b> jika nominal pada dokumen berbeda. PPN masuk ke kolom R dan PPh ke kolom S. Denda tetap diisi manual.</li>
                         <li>Klik <b>Simpan SPP</b>. Berkas langsung tersimpan ke spreadsheet dan muncul paling atas di tabel.</li>
                     </ol>
+                    <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">PDF kontrak dan adendum</h3>
+                    <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
+                        <li>Isi penyedia, nomor kontrak, dan NO SPP, lalu buka <b>Lampiran SPP</b> di tab Kontrak. Jika NO SPP belum ada, isi nomor BAP, BAST, atau BAPP di tab Keuangan. Admin dan Editor dapat mengunggah satu PDF utama dan beberapa PDF adendum. Batas tiap file {{ config('spp.pdf_max_mb') }} MB.</li>
+                        <li>Setiap SPP memiliki lampiran sendiri, meski penyedia dan nomor kontraknya sama. Berkas utama bisa berisi satu bundel SPP, Karwas, dan kontrak. Klik <b>Lihat</b> atau <b>Unduh</b> untuk membuka PDF. Jika nomor berkas ganda, perbaiki dulu nomornya dan buka kembali detail.</li>
+                        <li>Di formulir Tambah atau Ubah, tunggu progres 100% lalu simpan SPP. Untuk melengkapi berkas lama, buka detail SPP, pilih PDF lalu klik <b>Simpan dokumen</b>. Isian nomor dan tanggal adendum di spreadsheet tetap diisi terpisah.</li>
+                        <li>Jika transfer terputus, klik <b>Lanjutkan</b> sebelum menutup jendela. PDF tidak tersimpan dalam draf. Jika SPP sudah tersimpan tetapi PDF belum terkonfirmasi, gunakan <b>Coba simpan PDF lagi</b> di atas tabel.</li>
+                        <li><b>Ganti</b> menghapus file lama secara permanen setelah PDF baru berhasil disimpan. Hanya Admin dapat memilih <b>Hapus</b> di detail SPP. Periksa nama file sebelum mengonfirmasi. Penghapusan PDF tidak dapat dibatalkan dan tidak menghapus data SPP.</li>
+                    </ul>
                     <h3 class="text-sm font-extrabold text-slate-800 mt-5 mb-2">Kolom wajib (bertanda <span class="text-rose-600">*</span>)</h3>
                     <ul class="text-sm text-slate-600 list-disc pl-5 space-y-1">
                         <li>Nama supplier dan nomor kontrak.</li>

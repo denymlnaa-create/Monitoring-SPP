@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\ActivityLogController;
+use App\Http\Controllers\DokumenKontrakController;
 use App\Http\Controllers\MasterDataController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SPPController;
@@ -30,6 +31,15 @@ Route::middleware('auth')->group(function () {
 
     // Akses Tulis Data SPP (Admin & Editor)
     Route::middleware('editor')->group(function () {
+        Route::prefix('dokumen')->controller(DokumenKontrakController::class)->group(function () {
+            Route::post('daftar', 'daftar');
+            Route::post('unggahan', 'mulai');
+            Route::post('unggahan/{id}', 'bagian')->whereUuid('id');
+            Route::delete('unggahan/{id}', 'batal')->whereUuid('id');
+            Route::post('pasang', 'pasang')->middleware(LockSppYear::class);
+            Route::get('{id}', 'buka')->whereUuid('id');
+            Route::delete('{id}', 'hapus')->whereUuid('id')->middleware('admin');
+        });
         Route::middleware(LockSppYear::class)->group(function () {
             Route::post('/spp', [SPPController::class, 'createSPP']);
             Route::put('/spp/{no_spp}', [SPPController::class, 'updateSPP']);
@@ -37,7 +47,7 @@ Route::middleware('auth')->group(function () {
             Route::delete('/spp/{no_spp}', [SPPController::class, 'deleteSPP']);
         });
         Route::post('/master-data/{type}', [MasterDataController::class, 'store'])
-            ->whereIn('type', ['supplier', 'alat', 'kontrak', 'jenis_spp', 'sumber', 'ppn', 'pph']);
+            ->whereIn('type', ['supplier', 'alat', 'jenis_spp', 'sumber', 'ppn', 'pph']);
     });
 
     // Akses Penuh Admin (Kelola Akun Pengguna & Tambah Sheet Tahun)

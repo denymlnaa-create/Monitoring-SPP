@@ -1,77 +1,78 @@
-# Dashboard Monitoring SPP & SP2D — Alsintan Prapanen
+# Dashboard Monitoring SPP & SP2D
 
-Aplikasi web untuk memantau alur berkas pembayaran kontrak **SPP/SPM sampai terbit SP2D** pada kegiatan Alsintan Prapanen, Direktorat Jenderal Prasarana dan Sarana Pertanian (Ditjen PSP), Kementerian Pertanian.
+Aplikasi internal **Alsintan Prapanen** di Direktorat Jenderal Prasarana dan Sarana Pertanian (Ditjen PSP), Kementerian Pertanian. Petugas dapat melacak berkas dari pengajuan SPP hingga pencairan SP2D, memeriksa pembayaran per termin, dan melihat total pencairan tiap penyedia.
 
-Data berkas SPP tetap disimpan di **Google Sheets** (satu tab per tahun anggaran), sehingga staf masih bisa bekerja di spreadsheet seperti biasa. Aplikasi ini membaca dan menulis ke spreadsheet tersebut, lalu menampilkannya sebagai dashboard.
+Data berkas tetap berada di **Google Sheets**. Petugas dapat bekerja melalui aplikasi atau langsung di spreadsheet yang sama.
 
-## Fitur
+[Instalasi lokal](#instalasi-lokal) · [Format spreadsheet](#format-spreadsheet) · [Pengujian](#pengujian) · [Penerapan di server](#penerapan-di-server)
 
-- **Dashboard** berisi kartu ringkasan (total berkas, dalam proses, SP2D terbit, ditolak, tertahan) dan grafik capaian.
-- **Pipeline 7 tahap**: Masuk Berkas → Cek Kelengkapan → Buat SPP → TTD PPK → Berkas Kembali → OTP PPK → Ke SPM, sampai SP2D atau Ditolak.
-- **Tambah, ubah, dan hapus berkas SPP** dengan validasi isian, peringatan data ganda, nilai terbilang, dan draf otomatis supaya isian tidak hilang saat form tertutup.
-- **Rekap nilai SP2D per perusahaan.**
-- **Master data** penyedia (PT/CV), jenis alat, jenis kontrak, serta tarif PPN dan PPh untuk pilihan dropdown.
-- **Pajak per tagihan** dapat diisi manual atau dihitung dari tarif. Contoh 2026 menghitung PPN sebesar 11/111 dari tagihan, lalu PPh sebesar 1,5% dari tagihan dikurangi PPN. Hanya nominal yang masuk R dan S. Tarif dan metode hitung disimpan di aplikasi untuk berkas berkunci unik. Berkas lama atau nominal yang tidak cocok dengan pengaturan dibuka dalam mode manual.
-- **Riwayat aktivitas** (khusus Admin): perubahan lewat web langsung tercatat. Perubahan yang diketik langsung di spreadsheet ikut tercatat saat aplikasi memuat data (sinkron), jadi tidak seketika.
-- **Kelola pengguna** dengan tiga peran: Admin, Editor, dan Read Only.
-- **Login** dengan CAPTCHA hitungan.
-- **Panduan pengguna** di dalam aplikasi (`/panduan`).
+## Fitur utama
 
-## Teknologi
+- **Dashboard** menampilkan jumlah berkas dalam proses, tertahan, ditolak, dan sudah terbit SP2D. Pilih tahun, jenis SPP, tahap, atau status untuk menelusuri berkas yang membentuk angka tersebut.
+- **Pencatatan berkas** mendukung draf otomatis, format rupiah saat mengetik, terbilang, dan peringatan jika nomor kontrak sudah digunakan.
+- **SP2D Cepat** menampilkan estimasi pencairan. Petugas dapat memakai hasil perhitungan atau mengisi nominal sesuai dokumen SP2D.
+- **Rekap per penyedia** menampilkan nilai kontrak, tagihan, pencairan, dan persentase realisasi beserta rincian berkasnya.
+- **Riwayat aktivitas** membantu Admin menelusuri perubahan dari aplikasi maupun Google Sheets.
 
-| Bagian | Yang dipakai |
-|---|---|
-| Backend | Laravel 12, PHP 8.2+ |
-| Database | MySQL 8 (pengguna, riwayat aktivitas, master data, salinan data SPP) |
-| Sumber data SPP | Google Sheets API v4 lewat *service account* |
-| Tampilan | Blade, Tailwind CSS v3 (dikompilasi ke `public/css/app.css`), Chart.js, Font Awesome, JavaScript biasa di `public/js/`. Semua aset disajikan dari server sendiri, tanpa CDN. |
+### Alur berkas
 
-## Persiapan
+Masuk berkas → Cek kelengkapan → Buat SPP → Tanda tangan PPK → Berkas kembali → OTP PPK → Ke SPM.
 
-Yang dibutuhkan:
+Setelah SP2D terbit, petugas mencatat nomor, tanggal, dan nilai pencairan. Petunjuk tiap langkah tersedia di menu **Panduan** (`/panduan`) setelah masuk.
 
-- PHP 8.2 atau lebih baru, beserta Composer
-- MySQL 8
-- Akun Google Cloud dengan **Google Sheets API** aktif dan satu *service account*
-- Spreadsheet Google yang di-*share* ke email service account sebagai **Editor**
-- Node.js 18 atau lebih baru **hanya** jika mengubah tampilan (lihat [Mengubah tampilan](#mengubah-tampilan)). Server tidak membutuhkan Node.js.
+### Hak akses
 
-> Untuk pengembangan di Windows, [Laragon](https://laragon.org) sudah menyediakan PHP, MySQL, dan Composer.
+| Peran | Akun awal | Kewenangan |
+| --- | --- | --- |
+| Read Only | `viewer` | Melihat dashboard, detail berkas, rekap, dan panduan. |
+| Editor | `editor` | Melihat, menambah, mengubah, dan menghapus berkas, memperbarui tahap, serta menambah pilihan formulir. |
+| Admin | `admin` | Semua akses Editor, ditambah pengelolaan akun, pembuatan tab tahun, dan akses ke riwayat aktivitas. |
 
-## Instalasi
+## Instalasi lokal
 
-```bash
-git clone <url-repo>
-cd dashboard-spp-laravel
+Siapkan **PHP 8.2+**, **Composer**, dan **MySQL 8**. Aplikasi memakai Laravel 12, Blade, JavaScript, dan Tailwind CSS 3. CSS siap pakai sudah tersedia di repositori. Node.js 18+ hanya diperlukan untuk membangun ulang CSS atau menjalankan tes JavaScript.
+
+### 1. Unduh proyek
+
+Jalankan perintah berikut di PowerShell untuk instalasi baru.
+
+```powershell
+git clone https://github.com/denymlnaa-create/Monitoring-SPP.git
+cd Monitoring-SPP
 composer install
-cp .env.example .env
+Copy-Item .env.example .env
 php artisan key:generate
 ```
 
-### 1. Atur `.env`
+Di Linux atau macOS, gunakan `cp .env.example .env` sebagai pengganti `Copy-Item`.
 
-```env
+### 2. Siapkan MySQL dan Google Sheets
+
+1. Buat basis data MySQL bernama `dashboard_spp` dan berikan akses kepada pengguna aplikasi.
+2. Aktifkan Google Sheets API di proyek Google Cloud dan siapkan akun layanan (*service account*).
+3. Simpan kunci JSON akun layanan di `storage/app/credentials.json`.
+4. Bagikan spreadsheet kepada alamat `client_email` dari berkas JSON dengan akses **Editor**.
+
+Edit `.env` yang disalin dari [`.env.example`](.env.example). Ganti kredensial MySQL dan isi `SPREADSHEET_ID` dengan bagian URL spreadsheet di antara `/d/` dan `/edit`.
+
+```dotenv
 APP_NAME="Dashboard SPP"
-APP_URL=http://localhost
+APP_URL=http://127.0.0.1:8000
 
 DB_CONNECTION=mysql
 DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_DATABASE=dashboard_spp
-DB_USERNAME=...
-DB_PASSWORD=...
+DB_USERNAME=nama_pengguna_mysql
+DB_PASSWORD=kata_sandi_mysql
 
-SPREADSHEET_ID=          # ID dari URL spreadsheet: .../spreadsheets/d/<ID>/edit
+SPREADSHEET_ID=id_spreadsheet
 GOOGLE_APPLICATION_CREDENTIALS=storage/app/credentials.json
 ```
 
-### 2. Pasang kredensial Google
+Secara bawaan, dashboard menandai berkas yang tertahan lebih dari tiga hari pada tahap aktif. Ubah `SPP_BATAS_TERTAHAN_HARI` di `.env` untuk menyesuaikan batas ini.
 
-1. Di Google Cloud Console, buka service account lalu pilih **Keys → Add key → JSON**.
-2. Simpan file yang diunduh sebagai `storage/app/credentials.json`.
-3. *Share* spreadsheet ke alamat `client_email` yang ada di file tersebut, dengan akses **Editor**.
-
-> ⚠️ `credentials.json` dan `.env` bersifat **rahasia**. Keduanya sudah diabaikan oleh `.gitignore`, jadi jangan pernah di-commit atau dikirim lewat chat.
+> **Jaga kerahasiaan akses.** Simpan `.env` dan kunci JSON di luar direktori `public/`. Keduanya sudah tercantum di [`.gitignore`](.gitignore) dan harus tetap di luar Git.
 
 ### 3. Buat tabel dan akun awal
 
@@ -79,86 +80,135 @@ GOOGLE_APPLICATION_CREDENTIALS=storage/app/credentials.json
 php artisan migrate --seed
 ```
 
-Seeder membuat tiga akun: `admin`, `editor`, dan `viewer`.
+[Seeder](database/seeders/DatabaseSeeder.php) membuat tiga akun pada tabel [Hak akses](#hak-akses). Jika `SEED_ADMIN_PASSWORD`, `SEED_EDITOR_PASSWORD`, atau `SEED_VIEWER_PASSWORD` kosong, seeder membuat kata sandi acak untuk akun tersebut dan menampilkannya **sekali di terminal**. Catat kata sandi dan ganti setelah masuk. Seeder melewati akun yang sudah ada.
 
-- Password awal diambil dari `SEED_ADMIN_PASSWORD`, `SEED_EDITOR_PASSWORD`, dan `SEED_VIEWER_PASSWORD` di `.env`.
-- Kalau dikosongkan, password dibuat acak dan **ditampilkan sekali** di terminal. Segera ganti setelah login.
-- Seeder tidak menimpa akun yang sudah ada, jadi aman dijalankan ulang.
-
-### 4. Jalankan
+### 4. Jalankan dan periksa koneksi
 
 ```bash
 php artisan serve
 ```
 
-Buka `http://localhost:8000`, login sebagai admin, lalu buka `/test-connection` untuk memastikan spreadsheet bisa diakses.
+Buka [dashboard lokal](http://127.0.0.1:8000), masuk sebagai Admin, lalu pilih tahun anggaran. Jika spreadsheet masih kosong, gunakan **Tahun → Tambah Tahun Baru** untuk membuat tab beserta judul kolomnya.
+
+Untuk memeriksa koneksi, buka `/api/status` setelah masuk. Respons `Connected` menunjukkan aplikasi dapat membaca daftar tab. Buka tahun yang dipilih di dashboard untuk memeriksa isi berkas. Rute khusus Admin `/test-connection` membaca tab `2026` secara spesifik.
 
 ## Format spreadsheet
 
-- **Satu tab per tahun anggaran**, dengan nama tab berupa angka tahun saja: `2026`, `2027`, dan seterusnya.
-- Setiap tab memakai **36 kolom wajib (A sampai AJ)**. Aplikasi memeriksa urutan judul B sampai AJ sesuai `GoogleSheetsService::HEADERS` agar data tidak tertukar.
-- Jika AK1 berjudul **JENIS KONTRAK**, aplikasi menampilkan dropdown opsional dan menyimpan pilihan berkas di AK. Daftar pilihan disimpan di database aplikasi. Tab baru menyertakan kolom ini. Tab lama tanpa judul tersebut tetap bisa dipakai dan kolom AK tidak disentuh.
-- Pengenal utama berkas adalah **NO SPP/SPM** di M. Jika belum terbit, aplikasi memakai BAP, BAST, atau BAPP. Petunjuk operasional ada di [Panduan singkat unit](docs/PANDUAN-UNIT.md).
-- Kolom **KET** berisi `SP2D` jika sudah selesai, `DITOLAK` jika ditolak, atau kosong jika masih diproses.
-- Tab tahun baru dibuat Admin dari aplikasi, bukan dibuat otomatis.
+**Google Sheets** menyimpan data berkas per tahun anggaran. **MySQL** menyimpan salinan berkas, akun pengguna, catatan, riwayat aktivitas, dan pilihan formulir seperti penyedia, jenis SPP, sumber dana, serta tarif pajak.
 
-Lihat [CLAUDE.md](CLAUDE.md) untuk catatan arsitektur yang lebih rinci.
+Gunakan satu tab untuk setiap tahun anggaran, misalnya `2026`. Baris pertama memuat judul dan data dimulai dari baris kedua. Aplikasi memeriksa urutan judul **B sampai AJ** sesuai [pemetaan kolom](app/Services/GoogleSheetsService.php).
 
-## Mengubah tampilan
+| Kolom | Isi |
+| --- | --- |
+| A–G | Nomor urut, penyedia, nomor kontrak, masa kontrak, dan adendum |
+| H–J | Nilai kontrak, tagihan/SPM, dan sisa kontrak |
+| K–L | Jenis alat dan jumlah unit |
+| M–Q | Nomor SPP/SPM, tanggal SPP dan SPM, nomor serta tanggal SP2D |
+| R–U | Nominal PPN, PPh, denda, dan nilai SP2D |
+| V–X | Nomor BAP, BAST, dan BAPP |
+| Y–AB | Uraian, jenis SPP, sumber dana, dan kode MAK REAL |
+| AC–AI | Tanggal untuk masing-masing tahap berkas |
+| AJ | Status `KET`. Kosong jika masih diproses, `SP2D` jika terbit, atau `DITOLAK` jika ditolak |
 
-Halaman memakai kelas Tailwind CSS v3 yang dikompilasi menjadi satu file, `public/css/app.css`. File itu ikut di-commit, sehingga server cukup menyajikannya tanpa Node.js.
+Filter **Jenis SPP** mengikuti isi kolom Z pada tahun aktif. Opsi **Belum diisi** menampilkan baris dengan kolom Z kosong. Aplikasi hanya membaca dan menulis data berkas di A–AJ.
 
-Setiap kali menambah atau mengubah kelas Tailwind di `resources/views` atau `public/js`, bangun ulang CSS lalu commit hasilnya:
+### Pengenal berkas dan pembayaran termin
+
+Aplikasi [mengenali berkas](app/Support/SppKey.php) dari nomor SPP/SPM. Jika belum ada, aplikasi memeriksa nomor BAP, BAST, lalu BAPP secara berurutan. Nomor kontrak yang sama dapat dipakai untuk beberapa termin. Petugas dapat melanjutkan penyimpanan setelah memeriksa peringatan.
+
+Dalam satu tahun, [rekap kontrak](app/Support/RekapKontrak.php) mengelompokkan termin berdasarkan penyedia dan nomor kontrak. Jika nilai kontrak yang sama berulang, rekap menghitungnya sekali. Jika nilai positifnya berbeda, rekap menjumlahkan nilai tiap baris dan menandainya untuk diperiksa.
+
+### Pajak dan estimasi SP2D
+
+Nilai tagihan/SPM sudah termasuk pajak. Petugas dapat memilih tarif atau mengisi nominal secara manual. Kolom R dan S menyimpan nominal pajak. Aplikasi menyimpan pilihan tarif untuk berkas dengan pengenal unik.
+
+Untuk tagihan **Rp11.100.000**, pilihan **Pakai format 2026** menghasilkan estimasi berikut.
+
+| Komponen | Perhitungan | Hasil |
+| --- | --- | ---: |
+| PPN 11% | 11.100.000 × 11 ÷ 111 | Rp1.100.000 |
+| PPh 1,5% | (11.100.000 − 1.100.000) × 1,5% | Rp150.000 |
+| **Estimasi SP2D** | 11.100.000 − 1.100.000 − 150.000 | **Rp9.850.000** |
+
+Denda dicatat terpisah. Tombol **Gunakan hasil perhitungan** menyalin estimasi ke formulir. Petugas tetap perlu mencocokkan nilai akhir dengan dokumen SP2D.
+
+### Sinkronisasi dan pergantian akun layanan
+
+Perubahan langsung di spreadsheet muncul dalam riwayat saat aplikasi [menyinkronkan data](app/Services/SppSyncService.php). Dashboard memeriksa pembaruan setiap 60 detik ketika tab aktif. Pemeriksaan ditunda saat formulir atau jendela detail terbuka.
+
+Untuk mengganti akun layanan, bagikan spreadsheet ke akun baru dan perbarui kunci JSON. Jika file spreadsheet juga berganti, sesuaikan `SPREADSHEET_ID`. Jalankan `php artisan config:clear` lalu periksa kembali koneksi dan daftar tahun. Jika identitas spreadsheet atau tab berubah, aplikasi memisahkan catatan lama agar tidak melekat pada berkas baru dengan nomor yang sama.
+
+## PDF kontrak dan adendum
+
+Isi penyedia, nomor kontrak, dan NO SPP. Jika NO SPP belum ada, isi nomor BAP, BAST, atau BAPP di tab **Keuangan**. Di tab **Kontrak → Lampiran SPP**, pilih satu PDF utama (misalnya bundel SPP, Karwas, dan kontrak) dan satu atau beberapa PDF adendum bila ada. Tunggu transfer selesai lalu simpan SPP. Untuk berkas lama, buka **Detail → Lampiran SPP → Simpan dokumen**. Lampiran bersifat opsional.
+
+- Admin dan Editor dapat melihat, mengunduh, mengunggah, dan mengganti dokumen. Hanya Admin dapat menghapus lampiran secara permanen lewat **Detail → Lampiran SPP → Hapus**. Data SPP tetap ada. Akun Read Only tidak memiliki akses ke PDF.
+- Setiap SPP memiliki lampiran sendiri, termasuk ketika tahun, penyedia, dan nomor kontrak sama. PDF mengikuti ID berkas saat posisi baris bergeser atau nomor SPP dilengkapi lewat aplikasi. Jika nomor berkas ganda, perbaiki dulu nomornya lalu buka kembali detail.
+- Jika SPP dihapus, file tetap di storage dan tidak ikut ke SPP baru yang memakai nomor lama. Dokumen dari versi lama tanpa pemilik SPP juga tidak ditampilkan otomatis.
+- Setelah seluruh PDF pengganti berhasil disimpan, file lama beserta data dokumennya dihapus permanen. Penggantian dan penghapusan tercatat di Riwayat Aktivitas. Jika server gagal menghapus file, aplikasi menampilkan pemberitahuan. Tugas terjadwal mencoba lagi setiap jam dan membersihkan unggahan sementara yang tidak aktif selama 24 jam.
+- Tombol **Lanjutkan** melanjutkan transfer selama jendela masih terbuka. Jika penyimpanan SPP berhasil dan lampiran gagal, gunakan **Coba simpan PDF lagi** agar SPP tidak dikirim dua kali.
+
+### Penyimpanan di server
+
+Jalankan migrasi pembuatan tabel `dokumen_kontrak` dan pemisahan lampiran per SPP. File disimpan di disk Laravel `local` pada `storage/app/private/dokumen-spp/{tahun}/` dengan nama acak. Pertahankan direktori ini saat deploy, batasi akses ke proses aplikasi, dan cadangkan bersama MySQL. Semua proses PHP harus mengakses lokasi yang sama. Jangan arahkan tautan publik ke direktori privat.
+
+| Variabel di `.env` | Bawaan | Fungsi |
+| --- | ---: | --- |
+| `SPP_PDF_MAX_MB` | 500 | Batas ukuran per PDF dalam MiB |
+| `SPP_PDF_CHUNK_KB` | 1024 | Ukuran potongan dalam KiB, rentang 128–8192 |
+
+Batas permintaan web server, proxy, `upload_max_filesize`, dan `post_max_size` perlu cukup untuk satu potongan beserta data formulir. Untuk potongan 1 MiB, sediakan minimal 2 MiB per permintaan. Pastikan PHP memiliki ekstensi `fileinfo`. Setelah mengganti konfigurasi, muat ulang cache konfigurasi Laravel.
+
+Jalankan scheduler Laravel (`php artisan schedule:run` setiap menit) agar pembersihan berjalan setiap jam. Perintah `php artisan dokumen:bersihkan` juga dapat dijalankan manual. Uji unggah, buka, dan unduh PDF dari server tujuan sebelum digunakan oleh petugas.
+
+## Pengembangan
+
+### Pengujian
+
+Jalankan dari direktori proyek setelah `composer install`. Tes PHP memakai SQLite dalam memori sesuai [`phpunit.xml`](phpunit.xml) dan layanan Google Sheets tiruan. Pastikan ekstensi PHP `pdo_sqlite` aktif.
 
 ```bash
-npm install        # sekali saja
-npm run build      # menulis ulang public/css/app.css
+composer test
+node --test tests/Js/dashboard.test.js
 ```
 
-Selama pengembangan, `composer dev` (atau `npm run dev`) memantau perubahan dan membangun ulang otomatis. Beberapa aturan:
+### Mengubah tampilan
 
-- Tulis nama kelas utuh, misalnya `'bg-rose-50'`. Kelas yang dirakit dari potongan string (`'bg-' + warna`) tidak ikut terbangun.
-- Jangan memasang dua kelas yang mengatur hal sama di satu elemen (misalnya `text-slate-800` dan `text-slate-300`). Tukar kelasnya, jangan ditumpuk.
-- Tema (font Plus Jakarta Sans, warna `kementan`) ada di `tailwind.config.js`; sumber CSS di `resources/css/app.css`.
+Jalankan `npm ci` untuk memasang dependensi. Gunakan `npm run dev` untuk memantau perubahan atau `npm run build` untuk membangun ulang CSS satu kali.
 
-Pustaka pihak ketiga disimpan di `public/vendor` beserta lisensinya: Font Awesome Free 6.5.1, Chart.js 4.6.3, html2pdf.js 0.10.1 (untuk Unduh PDF di Panduan), dan font Plus Jakarta Sans (SIL OFL). Kebijakan keamanan (CSP) hanya mengizinkan aset dari server sendiri, jadi pustaka baru juga harus disimpan di `public/vendor`, bukan dimuat dari CDN.
+- Tulis kelas Tailwind secara lengkap di Blade dan JavaScript agar terdeteksi saat kompilasi.
+- Jika kelas berubah, sertakan hasil kompilasi [`public/css/app.css`](public/css/app.css) dalam commit. Sumbernya ada di [`resources/css/app.css`](resources/css/app.css) dan [`tailwind.config.js`](tailwind.config.js).
+- Simpan aset pihak ketiga beserta lisensinya di [`public/vendor/`](public/vendor/). Aplikasi memuat Chart.js, Font Awesome, html2pdf.js, dan Plus Jakarta Sans dari server sendiri.
 
-## Peran pengguna
+## Penerapan di server
 
-| Peran | Hak akses |
-|---|---|
-| **Admin** | Semua akses, termasuk kelola pengguna, riwayat aktivitas, dan buat tab tahun |
-| **Editor** | Lihat data, tambah/ubah/hapus berkas, update tahap, tambah master data |
-| **Read Only** | Hanya melihat dashboard dan rekap |
+Arahkan direktori situs ke `public/`, aktifkan HTTPS, dan beri proses PHP akses tulis ke `storage/` serta `bootstrap/cache/`. Siapkan `.env` dengan `APP_ENV=production`, `APP_DEBUG=false`, URL aplikasi, dan akun MySQL khusus aplikasi. Pertahankan `APP_KEY` saat memperbarui instalasi yang sudah berjalan.
 
-## Mengganti spreadsheet atau service account
+### Instalasi pertama
 
-Kode tidak perlu diubah. Cukup:
-
-1. Ganti `SPREADSHEET_ID` di `.env`, atau timpa `storage/app/credentials.json`.
-2. Pastikan spreadsheet sudah di-*share* ke email service account yang dipakai.
-3. Jalankan `php artisan config:clear`, lalu cek lewat `/test-connection`.
-
-Pergantian akun untuk spreadsheet yang sama tidak perlu mengosongkan database. Saat identitas spreadsheet atau tab tahun berganti, aplikasi menandai catatan lama di kolom `versi_lama` agar tidak terpasang di berkas baru yang nomornya sama. Jalankan `php artisan migrate` pada instalasi lain sebelum memakai versi ini.
-
-## Pengujian
+Siapkan kredensial Google dan basis data seperti pada [instalasi lokal](#instalasi-lokal). Jalankan `key:generate` hanya jika `APP_KEY` masih kosong. Jalankan seeder sebelum `optimize` agar nilai `SEED_*_PASSWORD` dari `.env` terbaca.
 
 ```bash
-php artisan test
+composer install --no-dev --optimize-autoloader
+php artisan config:clear
+php artisan key:generate
+php artisan migrate --seed --force
+php artisan optimize
 ```
 
-Tes memakai SQLite in-memory dan **tidak menyentuh Google Sheets asli**, karena layanan spreadsheet di-*mock*.
+### Pembaruan rutin
 
-## Sebelum dipakai di server (produksi)
+```bash
+composer install --no-dev --optimize-autoloader
+php artisan config:clear
+php artisan migrate --force
+php artisan optimize
+```
 
-- [ ] `APP_ENV=production` dan `APP_DEBUG=false`
-- [ ] Akun MySQL khusus aplikasi, bukan `root` tanpa password
-- [ ] HTTPS aktif
-- [ ] Semua password akun awal sudah diganti
-- [ ] `public/css/app.css` sudah dibangun ulang (`npm run build`) dan di-commit jika ada perubahan tampilan. Node.js tidak perlu dipasang di server.
-- [ ] Urutan: `composer install --no-dev` → `php artisan migrate --seed` → `php artisan optimize`. Seed harus **sebelum** `optimize`, karena setelah config di-cache isi `SEED_*_PASSWORD` di `.env` tidak terbaca lagi dan password awal akan dibuat acak.
-- [ ] Backup database terjadwal
+Setelah penerapan, periksa akses tiap peran, coba baca dan tulis pada tab uji, serta pastikan pencadangan basis data berjalan.
 
 ## Pengembang
 
-Dibuat oleh Andika Deny Maulana (D-3 Sistem Informasi, UPN "Veteran" Jakarta) sebagai proyek magang di Ditjen PSP, Kementerian Pertanian, 2026.
+**Andika Deny Maulana** · D-3 Sistem Informasi, UPN “Veteran” Jakarta
+
+Proyek magang di Ditjen PSP, Kementerian Pertanian, 2026.

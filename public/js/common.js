@@ -211,9 +211,11 @@ async function fetchStatus() {
 
 function setSyncStatus(state, sheetId = null) {
     const ok = state === 'ok';
-    activeSheetId = ok ? sheetId : null;
+    // Saat gagal menyegarkan data, dashboard dapat mempertahankan ID tab asal.
+    // Server tetap memeriksa ID dan versi baris sebelum menulis perubahan.
+    activeSheetId = sheetId;
     const add = document.getElementById('btn-tambah-spp');
-    if (add) add.disabled = activeSheetId === null;
+    if (add) add.disabled = !ok || activeSheetId === null;
     const text = document.getElementById('live-status-text');
     if (!text) return;
     if (ok) lastSyncTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });

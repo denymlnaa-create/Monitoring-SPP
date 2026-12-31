@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\DokumenKontrak;
 use App\Models\JenisAlat;
 use App\Models\SppCatatan;
 use App\Models\SppRecord;
@@ -214,7 +215,8 @@ class SppSyncService
             return false;
         }
         $note = SppCatatan::findFor($record->tahun, $record->no_spp);
-        if (! $note && ! $record->pengaturan_pajak) {
+        if (! $note && ! $record->pengaturan_pajak
+            && ! DokumenKontrak::where('spp_record_id', $record->id)->exists()) {
             return false;
         }
 
@@ -343,9 +345,15 @@ class SppSyncService
                     return;
                 }
 
-                // Hapus salinan lama bila berkas dihapus atau kuncinya (NO SPP / BA) berubah
-                if ($oldData && (! $newData || SppRecord::keyOf(SppKey::of($oldData)) !== SppRecord::keyOf(SppKey::of($newData)))) {
-                    SppRecord::where('tahun', $year)->where('no_spp_key', SppRecord::keyOf(SppKey::of($oldData)))->delete();
+                // Untuk berkas unik, pemberian atau koreksi nomor tidak mengganti pemilik lampiran.
+                if ($oldData) {
+                    $asal = SppRecord::keyOf(SppKey::of($oldData));
+                    $lama = SppRecord::where('tahun', $year)->where('no_spp_key', $asal);
+                    if (! $newData) {
+                        $lama->delete();
+                    } elseif (($tujuan = SppRecord::keyOf(SppKey::of($newData))) !== $asal) {
+                        $lama->update(['no_spp_key' => $tujuan]);
+                    }
                 }
                 if ($newRow && SppKey::of($newRow) !== '') {
                     $this->upsertRecord($year, $newRow, $pajak);
