@@ -1163,8 +1163,13 @@ function openModalEditSPP(noSpp) {
 
 function setInputValue(id, val) {
     const el = document.getElementById(id);
-    if (el) el.value = (val !== undefined && val !== null) ? val : '';
-    if (el && el.hasAttribute('data-terbilang')) updateTerbilangHint(el);
+    if (!el) return;
+    if (el.hasAttribute('data-terbilang')) {
+        isiRupiah(el, val);
+        updateTerbilangHint(el);
+    } else {
+        el.value = val ?? '';
+    }
 }
 
 function setSelectValue(id, val) {
@@ -1396,10 +1401,11 @@ function restoreSppDraft(form) {
         if (!el || typeof el.value === 'undefined') return;
         if (el.tagName === 'SELECT') {
             setSelectKeepValue(el.id, val);
+        } else if (el.hasAttribute?.('data-terbilang')) {
+            setInputValue(el.id, val);
         } else {
             el.value = val;
         }
-        if (el.hasAttribute && el.hasAttribute('data-terbilang')) updateTerbilangHint(el);
     });
     // Draf versi lama dapat berisi estimasi yang belum pernah dipilih petugas.
     const nominal = document.getElementById('input_nilai_sp2d');
@@ -1726,6 +1732,59 @@ const SPP_CURRENCY_LABELS = {
 };
 // Sama dengan StoreSPPRequest::CURRENCY_PATTERN di server
 const SPP_CURRENCY_PATTERN = /^(?:rp\.?\s*)?(?:\d+|\d{1,3}(?:\.\d{3})+|\d{1,3}(?: \d{3})+)(?:,\d{1,2})?$/i;
+
+// Hanya kelompokkan ulang titik yang berasal dari format sebelumnya. Jangan
+// mengubah tempelan yang salah format (mis. "1.500.00") menjadi angka lain.
+function isiRupiah(el, value, event = null) {
+    const raw = String(value ?? '');
+    const hapus = event?.inputType?.startsWith('delete');
+    const ketik = event?.inputType === 'insertText' && /^[\d,]+$/.test(event.data);
+    const text = el._rupiahTerformat && (hapus || ketik) ? raw.replace(/\./g, '').trim() : raw.trim();
+    // Pertahankan sen persis seperti yang diketik, termasuk koma sebelum digit pertama.
+    el._rupiahTerformat = SPP_CURRENCY_PATTERN.test(text.endsWith(',') ? text + '0' : text);
+    if (!el._rupiahTerformat) {
+        const sisa = !text || (hapus && /^rp$/i.test(text)) ? '' : raw;
+        if (el.value !== sisa) el.value = sisa;
+        return;
+    }
+    const [bulat, sen] = text.replace(/^rp\.?\s*/i, '').split(',');
+    const rupiah = BigInt(bulat.replace(/[. ]/g, '')).toLocaleString('id-ID');
+    const formatted = 'Rp ' + rupiah + (sen === undefined ? '' : ',' + sen);
+    if (el.value === formatted) return;
+
+    // Hitung dari kanan supaya kursor tetap di dekat digit yang disunting.
+    let kanan = event ? raw.slice(el.selectionStart).replace(/[^\d,]/g, '').length : 0;
+    let pos = formatted.length;
+    while (kanan > 0 && pos > 3) {
+        if (/[\d,]/.test(formatted[--pos])) kanan--;
+    }
+    el.value = formatted;
+    if (event) el.setSelectionRange(pos, pos);
+}
+
+// Saat menyunting nominal yang sudah diformat, lewati awalan Rp dan pemisah ribuan.
+document.addEventListener('beforeinput', (e) => {
+    const el = e.target;
+    if (!el.matches?.('input[data-terbilang]') || el.readOnly || e.isComposing) return;
+    const text = el.value;
+    if (!el._rupiahTerformat || !text.startsWith('Rp ')) return;
+    const start = el.selectionStart, end = el.selectionEnd;
+    if (start < 3 && end < text.length) el.setSelectionRange(3, Math.max(3, end));
+    if (start !== end) return;
+    if (e.inputType === 'deleteContentBackward') {
+        if (start <= 3) e.preventDefault();
+        else if (text[start - 1] === '.') el.setSelectionRange(start - 2, start);
+    } else if (e.inputType === 'deleteContentForward' && text[start] === '.') {
+        el.setSelectionRange(start, start + 2);
+    }
+});
+
+// Fase capture memastikan sisa kontrak, pajak, terbilang dan draf menerima angka yang sama.
+document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el.matches?.('input[data-terbilang]') || el.readOnly || e.isComposing) return;
+    isiRupiah(el, el.value, e);
+}, true);
 
 function clearSppFieldErrors() {
     [...SPP_REQUIRED_FIELDS.map(f => f.id), ...Object.keys(SPP_RULE_FIELDS).map(k => `input_${k}`), 'input_catatan']

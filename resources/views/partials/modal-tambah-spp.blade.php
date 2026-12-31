@@ -174,16 +174,16 @@
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Nilai kontrak 
+                                Nilai kontrak
                             </label>
-                            <input type="text" id="input_nilai_kontrak" name="nilai_kontrak" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
+                            <input type="text" id="input_nilai_kontrak" name="nilai_kontrak" inputmode="decimal" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] font-semibold transition">
                         </div>
                         <div>
                             <label class="block font-semibold text-slate-700 mb-1">
-                                Nilai tagihan / SPM 
+                                Nilai tagihan / SPM
                             </label>
-                            <input type="text" id="input_nilai_tagihan" name="nilai_tagihan" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
+                            <input type="text" id="input_nilai_tagihan" name="nilai_tagihan" inputmode="decimal" data-terbilang placeholder="Rp 0" oninput="hitungSisaFigma()"
                                 class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#0e5935] font-semibold transition">
                         </div>
                         <div>
@@ -215,7 +215,7 @@
                                         <option value="">Manual</option>
                                     </select>
                                 </div>
-                                <input type="text" id="input_{{ $jenis }}" name="{{ $jenis }}" data-terbilang placeholder="Rp 0"
+                                <input type="text" id="input_{{ $jenis }}" name="{{ $jenis }}" inputmode="decimal" data-terbilang placeholder="Rp 0"
                                     class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none">
                                 <button type="button" id="master-add-btn-{{ $jenis }}" onclick="toggleMasterAdd('{{ $jenis }}', true)"
                                     class="mt-1 text-[11px] font-semibold text-[#0e5935] hover:underline">+ Tambah tarif {{ $label }}</button>
@@ -226,7 +226,7 @@
                                 <label for="input_denda" class="block font-semibold text-slate-700">Denda</label>
                                 <span class="text-[10px] text-slate-400">Jika ada keterlambatan</span>
                             </div>
-                            <input type="text" id="input_denda" name="denda" data-terbilang placeholder="Rp 0" class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none">
+                            <input type="text" id="input_denda" name="denda" inputmode="decimal" data-terbilang placeholder="Rp 0" class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none">
                         </div>
                     </div>
                     <p id="pajak-info" class="text-[11px] mt-1 text-slate-500" aria-live="polite"></p>
@@ -465,7 +465,7 @@
 
                     <div class="mt-3">
                         <label for="input_nilai_sp2d" class="block mb-1 font-semibold text-slate-700">Nilai SP2D (netto)</label>
-                        <input type="text" id="input_nilai_sp2d" name="nilai_sp2d" data-terbilang placeholder="Isi sesuai dokumen SP2D"
+                        <input type="text" id="input_nilai_sp2d" name="nilai_sp2d" inputmode="decimal" data-terbilang placeholder="Isi sesuai dokumen SP2D"
                             class="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none font-semibold">
                         @include('partials.estimasi-sp2d', ['prefix' => '', 'target' => 'input_nilai_sp2d'])
                     </div>
